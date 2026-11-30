@@ -1,5 +1,11 @@
+use crate::sql::{ConflictSql, standard_conflict_sql};
 use crate::sql::{
     LastInsertedRowId, RowsAffected, SqlDialect, reusable_executor::ReusableExecutor,
+};
+use crate::sql::{
+    OnConflict, OnConflictSyntax, generic_insert_many_with_id_on_conflict,
+    generic_insert_many_without_id_on_conflict, generic_insert_with_id_on_conflict,
+    generic_insert_without_id_on_conflict, upsert_by_id,
 };
 use crate::sql::{
     generic_delete_all, generic_delete_by_id, generic_id_exists, generic_insert_many_with_id,
@@ -12,6 +18,10 @@ use crate::{
     Insert, InsertMany, InsertManyNoId, InsertManyWithoutIds, InsertNoId, InsertWithoutId, IntoRow,
     NoId, Schema, SelectAll, SelectAllNoId, SelectById, SelectByIds, UpdateById,
 };
+use crate::{
+    InsertManyNoIdOrIgnore, InsertManyOrIgnore, InsertManyWithoutIdsOrIgnore, InsertNoIdOrIgnore,
+    InsertOrIgnore, InsertWithoutIdOrIgnore, Upsert, UpsertMany,
+};
 use sqlx::sqlite::{SqliteQueryResult, SqliteRow};
 use sqlx::{Encode, Executor, FromRow, Sqlite, Type};
 use std::future::Future;
@@ -19,6 +29,29 @@ use std::future::Future;
 impl SqlDialect for Sqlite {
     fn format_placeholder(_idx: usize) -> String {
         "?".to_string()
+    }
+}
+
+impl OnConflictSyntax for Sqlite {
+    fn conflict_sql(on_conflict: &OnConflict) -> ConflictSql {
+        standard_conflict_sql(on_conflict)
+    }
+
+    /// SQLite does not accept an `ON CONFLICT` clause after `DEFAULT VALUES`, so skipping a
+    /// conflicting row of defaults uses `INSERT OR IGNORE` instead. An update is not expressible
+    /// there and keeps the regular clause, which SQLite rejects.
+    fn defaults_conflict_sql(on_conflict: &OnConflict) -> ConflictSql {
+        match on_conflict {
+            OnConflict::DoNothing => ConflictSql {
+                insert_into: "INSERT OR IGNORE INTO",
+                suffix: String::new(),
+            },
+            OnConflict::Update { columns, .. } if columns.is_empty() => ConflictSql {
+                insert_into: "INSERT OR IGNORE INTO",
+                suffix: String::new(),
+            },
+            _ => standard_conflict_sql(on_conflict),
+        }
     }
 }
 
@@ -245,6 +278,189 @@ where
     {
         async move {
             generic_insert_many_without_id::<Self, Sqlite, _>(executor, entities, batch_size).await
+        }
+    }
+}
+
+// ------------------------------- Conflict handling -------------------------------
+
+impl<T> InsertWithoutIdOrIgnore<Sqlite> for T
+where
+    T: CrudlyDefault + Schema + IntoRow<Sqlite> + DBAssignedId + Send,
+{
+    fn insert_or_ignore<'c, E>(
+        self,
+        executor: E,
+    ) -> impl Future<Output = sqlx::Result<Option<i64>>> + Send
+    where
+        E: Executor<'c, Database = Sqlite>,
+    {
+        async {
+            crate::sql::generic_insert_or_ignore_returning_id::<Self, Sqlite>(executor, self).await
+        }
+    }
+}
+
+impl<T> InsertManyWithoutIdsOrIgnore<Sqlite> for T
+where
+    T: CrudlyDefault + Schema + IntoRow<Sqlite> + DBAssignedId + Send,
+{
+    fn insert_many_or_ignore<E>(
+        entities: Vec<Self>,
+        batch_size: usize,
+        executor: E,
+    ) -> impl Future<Output = sqlx::Result<()>> + Send
+    where
+        E: ReusableExecutor<Sqlite> + Send,
+    {
+        async move {
+            generic_insert_many_without_id_on_conflict::<Self, Sqlite, _>(
+                executor,
+                entities,
+                batch_size,
+                OnConflict::DoNothing,
+            )
+            .await
+        }
+    }
+}
+
+impl<T> InsertOrIgnore<Sqlite> for T
+where
+    T: CrudlyDefault + Schema + HasId + IntoRow<Sqlite> + ExternallyAssignedId + Send,
+    for<'q> <T as HasId>::Id: Encode<'q, Sqlite> + Type<Sqlite>,
+    <T as HasId>::Id: 'static,
+{
+    fn insert_or_ignore<'c, E>(self, executor: E) -> impl Future<Output = sqlx::Result<bool>> + Send
+    where
+        E: Executor<'c, Database = Sqlite>,
+    {
+        async {
+            let result = generic_insert_with_id_on_conflict::<Self, Sqlite>(
+                executor,
+                self,
+                OnConflict::DoNothing,
+            )
+            .await?;
+            Ok(result.rows_affected() > 0)
+        }
+    }
+}
+
+impl<T> InsertManyOrIgnore<Sqlite> for T
+where
+    T: CrudlyDefault + Schema + HasId + IntoRow<Sqlite> + ExternallyAssignedId + Send,
+    for<'q> <T as HasId>::Id: Encode<'q, Sqlite> + Type<Sqlite>,
+    <T as HasId>::Id: 'static,
+{
+    fn insert_many_or_ignore<E>(
+        entities: Vec<Self>,
+        batch_size: usize,
+        executor: E,
+    ) -> impl Future<Output = sqlx::Result<()>> + Send
+    where
+        E: ReusableExecutor<Sqlite> + Send,
+    {
+        async move {
+            generic_insert_many_with_id_on_conflict::<Self, Sqlite, _>(
+                executor,
+                entities,
+                batch_size,
+                OnConflict::DoNothing,
+            )
+            .await
+        }
+    }
+}
+
+impl<T> InsertNoIdOrIgnore<Sqlite> for T
+where
+    T: CrudlyDefault + Schema + NoId + IntoRow<Sqlite> + Send,
+{
+    fn insert_or_ignore<'c, E>(self, executor: E) -> impl Future<Output = sqlx::Result<bool>> + Send
+    where
+        E: Executor<'c, Database = Sqlite>,
+    {
+        async move {
+            let result = generic_insert_without_id_on_conflict::<Self, Sqlite>(
+                executor,
+                self,
+                OnConflict::DoNothing,
+            )
+            .await?;
+            Ok(result.rows_affected() > 0)
+        }
+    }
+}
+
+impl<T> InsertManyNoIdOrIgnore<Sqlite> for T
+where
+    T: CrudlyDefault + Schema + NoId + IntoRow<Sqlite> + Send,
+{
+    fn insert_many_or_ignore<E>(
+        entities: Vec<Self>,
+        batch_size: usize,
+        executor: E,
+    ) -> impl Future<Output = sqlx::Result<()>> + Send
+    where
+        E: ReusableExecutor<Sqlite> + Send,
+    {
+        async move {
+            generic_insert_many_without_id_on_conflict::<Self, Sqlite, _>(
+                executor,
+                entities,
+                batch_size,
+                OnConflict::DoNothing,
+            )
+            .await
+        }
+    }
+}
+
+impl<T> Upsert<Sqlite> for T
+where
+    T: CrudlyDefault + Schema + HasId + IntoRow<Sqlite> + ExternallyAssignedId + Send,
+    for<'q> <T as HasId>::Id: Encode<'q, Sqlite> + Type<Sqlite>,
+    <T as HasId>::Id: 'static,
+{
+    fn upsert<'c, E>(self, executor: E) -> impl Future<Output = sqlx::Result<()>> + Send
+    where
+        E: Executor<'c, Database = Sqlite>,
+    {
+        async {
+            generic_insert_with_id_on_conflict::<Self, Sqlite>(
+                executor,
+                self,
+                upsert_by_id::<Self>(),
+            )
+            .await?;
+            Ok(())
+        }
+    }
+}
+
+impl<T> UpsertMany<Sqlite> for T
+where
+    T: CrudlyDefault + Schema + HasId + IntoRow<Sqlite> + ExternallyAssignedId + Send,
+    for<'q> <T as HasId>::Id: Encode<'q, Sqlite> + Type<Sqlite>,
+    <T as HasId>::Id: 'static,
+{
+    fn upsert_many<E>(
+        entities: Vec<Self>,
+        batch_size: usize,
+        executor: E,
+    ) -> impl Future<Output = sqlx::Result<()>> + Send
+    where
+        E: ReusableExecutor<Sqlite> + Send,
+    {
+        async move {
+            generic_insert_many_with_id_on_conflict::<Self, Sqlite, _>(
+                executor,
+                entities,
+                batch_size,
+                upsert_by_id::<Self>(),
+            )
+            .await
         }
     }
 }
