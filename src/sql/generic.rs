@@ -35,30 +35,6 @@ pub trait LastInsertedRowId {
 }
 
 /// # Returns
-/// A string of `n` placeholders separated by commas.
-pub(super) fn format_placeholders<DB: SqlDialect>(n: usize) -> String {
-    (0..n)
-        .map(|idx| DB::format_placeholder(idx))
-        .collect::<Vec<String>>()
-        .join(",")
-}
-
-/// What follows `INSERT INTO <table>` for one row of `columns`: the quoted column list and one
-/// placeholder each, or [`SqlDialect::insert_defaults`] if there is no column to set.
-pub(super) fn insert_one_row<DB: SqlDialect>(columns: &[&str]) -> String {
-    if columns.is_empty() {
-        return DB::insert_defaults().to_string();
-    }
-    let quoted = columns
-        .iter()
-        .map(|c| format!("\"{c}\""))
-        .collect::<Vec<String>>()
-        .join(",");
-    let placeholders = format_placeholders::<DB>(columns.len());
-    format!("({quoted}) VALUES ({placeholders})")
-}
-
-/// # Returns
 /// A comma-delimited, double-quoted string of every column returned by [`Schema::columns`].
 /// For types with an id field this includes the id column (it is listed first by the derive).
 pub(super) fn comma_delimited_columns<S>() -> String
@@ -217,6 +193,286 @@ where
         .map(|option| option.is_some())
 }
 
+/// What an `INSERT` does when a row violates a uniqueness constraint (primary key or `UNIQUE`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OnConflict {
+    /// No conflict handling: the statement fails (plain `INSERT`).
+    Fail,
+    /// Skip conflicting rows and insert the rest.
+    DoNothing,
+    /// Update the existing row from the proposed row.
+    Update {
+        /// Columns of the unique constraint that is expected to conflict (e.g. the id column).
+        /// Ignored by MySQL, which reacts to a conflict on *any* unique key.
+        target: Vec<&'static str>,
+        /// Columns that are overwritten with the proposed row's values.
+        columns: Vec<&'static str>,
+    },
+}
+
+/// The pieces of SQL a dialect needs to express an [`OnConflict`] in an `INSERT` statement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConflictSql {
+    /// Replaces the `INSERT INTO` keywords (e.g. `INSERT IGNORE INTO` on MySQL).
+    pub insert_into: &'static str,
+    /// Appended after the `VALUES` list (starts with a space when not empty).
+    pub suffix: String,
+}
+
+impl ConflictSql {
+    /// A plain `INSERT INTO` with nothing appended.
+    pub fn none() -> Self {
+        Self {
+            insert_into: "INSERT INTO",
+            suffix: String::new(),
+        }
+    }
+}
+
+/// Implemented per database: how [`OnConflict`] is spelled in that dialect.
+pub trait OnConflictSyntax {
+    fn conflict_sql(on_conflict: &OnConflict) -> ConflictSql;
+
+    /// Like [`OnConflictSyntax::conflict_sql`] but for a row that sets no column
+    /// (`INSERT INTO <table> DEFAULT VALUES`). Override it where that form cannot take the
+    /// regular conflict clause.
+    fn defaults_conflict_sql(on_conflict: &OnConflict) -> ConflictSql {
+        Self::conflict_sql(on_conflict)
+    }
+}
+
+/// The conflict SQL for a regular row and for a row of defaults.
+pub(super) struct InsertConflict {
+    row: ConflictSql,
+    defaults: ConflictSql,
+}
+
+impl InsertConflict {
+    pub(super) fn none() -> Self {
+        Self {
+            row: ConflictSql::none(),
+            defaults: ConflictSql::none(),
+        }
+    }
+
+    pub(super) fn of<DB: OnConflictSyntax>(on_conflict: &OnConflict) -> Self {
+        Self {
+            row: DB::conflict_sql(on_conflict),
+            defaults: DB::defaults_conflict_sql(on_conflict),
+        }
+    }
+}
+
+/// `ON CONFLICT` as spelled by Postgres and SQLite.
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+pub(super) fn standard_conflict_sql(on_conflict: &OnConflict) -> ConflictSql {
+    let suffix = match on_conflict {
+        OnConflict::Fail => String::new(),
+
+        OnConflict::DoNothing => " ON CONFLICT DO NOTHING".to_string(),
+
+        // Nothing to update: keep the existing row.
+        OnConflict::Update { target, columns } if columns.is_empty() => {
+            format!(" ON CONFLICT ({}) DO NOTHING", quoted_columns(target))
+        }
+        OnConflict::Update { target, columns } => {
+            let set = columns
+                .iter()
+                .map(|c| format!("\"{c}\"=excluded.\"{c}\"")) // "excluded" is the row we tried to insert.
+                .collect::<Vec<String>>()
+                .join(",");
+
+            let target = quoted_columns(target);
+            format!(" ON CONFLICT ({target}) DO UPDATE SET {set}",)
+        }
+    };
+
+    ConflictSql {
+        insert_into: "INSERT INTO",
+        suffix,
+    }
+}
+
+/// `"a","b","c"`
+pub(super) fn quoted_columns(columns: &[&str]) -> String {
+    columns
+        .iter()
+        .map(|c| format!("\"{c}\""))
+        .collect::<Vec<String>>()
+        .join(",")
+}
+
+/// Builds `INSERT INTO table (cols) VALUES (..),(..) <suffix>` for `rows` rows.
+///
+/// Without columns it builds `INSERT INTO table <`[`SqlDialect::insert_defaults`]`> <suffix>`,
+/// which inserts exactly one row, so `rows` must then be 1.
+pub(super) fn insert_sql<DB: SqlDialect>(
+    table_name: &str,
+    columns: &[&str],
+    rows: usize,
+    conflict: &InsertConflict,
+) -> String {
+    if columns.is_empty() {
+        debug_assert_eq!(
+            rows, 1,
+            "a row of defaults is inserted one statement at a time"
+        );
+        let ConflictSql {
+            insert_into,
+            suffix,
+        } = &conflict.defaults;
+        return format!(
+            "{insert_into} {table_name} {}{suffix}",
+            DB::insert_defaults()
+        );
+    }
+    let conflict = &conflict.row;
+    let mut placeholder_idx = 0;
+    let value_tuples = (0..rows)
+        .map(|_| {
+            let placeholders = (0..columns.len())
+                .map(|_| {
+                    let p = DB::format_placeholder(placeholder_idx);
+                    placeholder_idx += 1;
+                    p
+                })
+                .collect::<Vec<String>>()
+                .join(",");
+            format!("({placeholders})")
+        })
+        .collect::<Vec<String>>()
+        .join(",");
+
+    format!(
+        "{} {table_name} ({}) VALUES {value_tuples}{}",
+        conflict.insert_into,
+        quoted_columns(columns),
+        conflict.suffix
+    )
+}
+
+/// Splits `entities` into chunks of at most `batch_size` (`0` = one chunk).
+fn chunks<S>(entities: Vec<S>, batch_size: usize) -> Vec<Vec<S>> {
+    if batch_size == 0 || entities.len() <= batch_size {
+        return vec![entities];
+    }
+    let mut out = Vec::with_capacity(entities.len().div_ceil(batch_size));
+    let mut iter = entities.into_iter().peekable();
+    while iter.peek().is_some() {
+        out.push(iter.by_ref().take(batch_size).collect());
+    }
+    out
+}
+
+async fn insert_with_id_impl<S, DB>(
+    executor: impl Executor<'_, Database = DB>,
+    entity: S,
+    conflict: InsertConflict,
+) -> sqlx::Result<DB::QueryResult>
+where
+    DB: Database + SqlDialect,
+    S::Id: for<'q> Encode<'q, DB> + Type<DB>,
+    S: Schema + IntoRow<DB> + HasId,
+    <DB as Database>::Arguments: IntoArguments<DB>,
+{
+    let sql = insert_sql::<DB>(S::table_name(), &<S as Schema>::columns(), 1, &conflict);
+
+    let mut arguments = DB::Arguments::default();
+    arguments.add(entity.id()).map_err(sqlx::Error::Encode)?;
+    entity.bind_arguments(&mut arguments)?;
+
+    query_with(AssertSqlSafe(sql), arguments)
+        .execute(executor)
+        .await
+}
+
+async fn insert_without_id_impl<S, DB>(
+    executor: impl Executor<'_, Database = DB>,
+    entity: S,
+    conflict: InsertConflict,
+) -> sqlx::Result<DB::QueryResult>
+where
+    DB: Database + SqlDialect,
+    S: Schema + IntoRow<DB>,
+    <DB as Database>::Arguments: IntoArguments<DB>,
+{
+    let sql = insert_sql::<DB>(S::table_name(), &<S as HasColumns>::columns(), 1, &conflict);
+
+    let mut arguments = DB::Arguments::default();
+    entity.bind_arguments(&mut arguments)?;
+
+    query_with(AssertSqlSafe(sql), arguments)
+        .execute(executor)
+        .await
+}
+
+async fn insert_many_without_id_impl<S, DB, E>(
+    mut executor: E,
+    entities: Vec<S>,
+    batch_size: usize,
+    conflict: InsertConflict,
+) -> sqlx::Result<()>
+where
+    E: ReusableExecutor<DB>,
+    DB: Database + SqlDialect,
+    S: Schema + IntoRow<DB>,
+    <DB as Database>::Arguments: IntoArguments<DB>,
+{
+    if entities.is_empty() {
+        return Ok(());
+    }
+    let table_name = S::table_name();
+    let columns = <S as HasColumns>::columns();
+
+    // A statement that sets no column inserts one row, so such rows go one statement each.
+    let batch_size = if columns.is_empty() { 1 } else { batch_size };
+
+    for chunk in chunks(entities, batch_size) {
+        let sql = insert_sql::<DB>(table_name, &columns, chunk.len(), &conflict);
+        let mut arguments = DB::Arguments::default();
+        for entity in chunk {
+            entity.bind_arguments(&mut arguments)?;
+        }
+        executor
+            .execute_query_with(AssertSqlSafe(sql), arguments)
+            .await?;
+    }
+    Ok(())
+}
+
+async fn insert_many_with_id_impl<S, DB, E>(
+    mut executor: E,
+    entities: Vec<S>,
+    batch_size: usize,
+    conflict: InsertConflict,
+) -> sqlx::Result<()>
+where
+    S::Id: for<'q> Encode<'q, DB> + Type<DB>,
+    E: ReusableExecutor<DB> + Send,
+    DB: Database + SqlDialect,
+    S: Schema + IntoRow<DB> + HasId,
+    <DB as Database>::Arguments: IntoArguments<DB>,
+{
+    if entities.is_empty() {
+        return Ok(());
+    }
+    let table_name = S::table_name();
+    let columns = <S as Schema>::columns();
+
+    for chunk in chunks(entities, batch_size) {
+        let sql = insert_sql::<DB>(table_name, &columns, chunk.len(), &conflict);
+        let mut arguments = DB::Arguments::default();
+        for entity in chunk {
+            arguments.add(entity.id()).map_err(sqlx::Error::Encode)?;
+            entity.bind_arguments(&mut arguments)?;
+        }
+        executor
+            .execute_query_with(AssertSqlSafe(sql), arguments)
+            .await?;
+    }
+    Ok(())
+}
+
 pub async fn generic_insert_with_id<S, DB>(
     executor: impl Executor<'_, Database = DB>,
     entity: S,
@@ -227,20 +483,26 @@ where
     S: Schema + IntoRow<DB> + HasId,
     <DB as Database>::Arguments: IntoArguments<DB>,
 {
-    let table_name = S::table_name();
-    let columns = comma_delimited_columns::<S>();
-    let placeholders = format_placeholders::<DB>(<S as Schema>::columns().len());
-
-    let sql = format!("INSERT INTO {table_name} ({columns}) VALUES ({placeholders})");
-
-    let mut arguments = DB::Arguments::default();
-    arguments.add(entity.id()).map_err(sqlx::Error::Encode)?;
-    entity.bind_arguments(&mut arguments)?;
-
-    query_with(AssertSqlSafe(sql), arguments)
-        .execute(executor)
-        .await?;
+    insert_with_id_impl::<S, DB>(executor, entity, InsertConflict::none()).await?;
     Ok(())
+}
+
+/// Like [`generic_insert_with_id`] but with conflict handling.
+///
+/// # Returns
+/// the raw query result, so callers can inspect `rows_affected`.
+pub async fn generic_insert_with_id_on_conflict<S, DB>(
+    executor: impl Executor<'_, Database = DB>,
+    entity: S,
+    on_conflict: OnConflict,
+) -> sqlx::Result<DB::QueryResult>
+where
+    DB: Database + SqlDialect + OnConflictSyntax,
+    S::Id: for<'q> Encode<'q, DB> + Type<DB>,
+    S: Schema + IntoRow<DB> + HasId,
+    <DB as Database>::Arguments: IntoArguments<DB>,
+{
+    insert_with_id_impl::<S, DB>(executor, entity, InsertConflict::of::<DB>(&on_conflict)).await
 }
 
 pub async fn generic_insert_without_id<S, DB>(
@@ -252,17 +514,21 @@ where
     S: Schema + IntoRow<DB>,
     <DB as Database>::Arguments: IntoArguments<DB>,
 {
-    let table_name = S::table_name();
-    let row = insert_one_row::<DB>(&<S as HasColumns>::columns());
+    insert_without_id_impl::<S, DB>(executor, entity, InsertConflict::none()).await
+}
 
-    let sql = format!("INSERT INTO {table_name} {row}");
-
-    let mut arguments = DB::Arguments::default();
-    entity.bind_arguments(&mut arguments)?;
-
-    query_with(AssertSqlSafe(sql), arguments)
-        .execute(executor)
-        .await
+/// Like [`generic_insert_without_id`] but with conflict handling.
+pub async fn generic_insert_without_id_on_conflict<S, DB>(
+    executor: impl Executor<'_, Database = DB>,
+    entity: S,
+    on_conflict: OnConflict,
+) -> sqlx::Result<DB::QueryResult>
+where
+    DB: Database + SqlDialect + OnConflictSyntax,
+    S: Schema + IntoRow<DB>,
+    <DB as Database>::Arguments: IntoArguments<DB>,
+{
+    insert_without_id_impl::<S, DB>(executor, entity, InsertConflict::of::<DB>(&on_conflict)).await
 }
 
 pub async fn generic_insert_returning_id<S, DB>(
@@ -279,12 +545,40 @@ where
     Ok(result.last_insert_rowid())
 }
 
+/// Inserts one row without its id, skipping it if it conflicts with an existing row.
+///
+/// # Returns
+/// - `Some(id)` with the generated id if the row was inserted
+/// - `None` if it was skipped because of a conflict
+///
+/// Relies on `rows_affected` and `last_insert_rowid` of the query result, so it is suitable for
+/// SQLite and MySQL. Postgres uses `RETURNING` instead.
+pub async fn generic_insert_or_ignore_returning_id<S, DB>(
+    executor: impl Executor<'_, Database = DB>,
+    entity: S,
+) -> sqlx::Result<Option<i64>>
+where
+    DB: Database + SqlDialect + OnConflictSyntax,
+    DB::QueryResult: LastInsertedRowId + RowsAffected,
+    S: Schema + IntoRow<DB>,
+    <DB as Database>::Arguments: IntoArguments<DB>,
+{
+    let result =
+        generic_insert_without_id_on_conflict::<S, DB>(executor, entity, OnConflict::DoNothing)
+            .await?;
+    if result.rows_affected() == 0 {
+        Ok(None)
+    } else {
+        Ok(Some(result.last_insert_rowid()))
+    }
+}
+
 /// Inserts many rows, omitting the id column (same shape as [`generic_insert_returning_id`] per row).
 ///
 /// When `batch_size` is `0`, runs a single `INSERT` for all rows. Otherwise splits into multiple
 /// statements of at most `batch_size` rows each.
 pub async fn generic_insert_many_without_id<S, DB, E>(
-    mut executor: E,
+    executor: E,
     entities: Vec<S>,
     batch_size: usize,
 ) -> sqlx::Result<()>
@@ -294,71 +588,25 @@ where
     S: Schema + IntoRow<DB>,
     <DB as Database>::Arguments: IntoArguments<DB>,
 {
-    if entities.is_empty() {
-        return Ok(());
-    }
+    insert_many_without_id_impl::<S, DB, E>(executor, entities, batch_size, InsertConflict::none())
+        .await
+}
 
-    let table_name = S::table_name();
-    let non_id_columns = <S as HasColumns>::columns();
-    let columns = non_id_columns
-        .iter()
-        .map(|c| format!("\"{c}\""))
-        .collect::<Vec<String>>()
-        .join(",");
-
-    let cols_per_row = non_id_columns.len();
-
-    // A statement that sets no column inserts one row, so such rows go one statement each.
-    if cols_per_row == 0 {
-        let sql = format!("INSERT INTO {table_name} {}", DB::insert_defaults());
-        for _ in entities {
-            executor
-                .execute_query_with(AssertSqlSafe(sql.clone()), DB::Arguments::default())
-                .await?;
-        }
-        return Ok(());
-    }
-
-    let mut rest = entities;
-
-    while !rest.is_empty() {
-        let chunk_len = if batch_size == 0 {
-            rest.len()
-        } else {
-            batch_size.min(rest.len())
-        };
-        let chunk = rest.split_off(chunk_len);
-        let chunk_entities = std::mem::replace(&mut rest, chunk);
-
-        let mut placeholder_idx = 0;
-        let mut value_tuples = Vec::with_capacity(chunk_len);
-        for _ in 0..chunk_len {
-            let placeholders = (0..cols_per_row)
-                .map(|_| {
-                    let p = DB::format_placeholder(placeholder_idx);
-                    placeholder_idx += 1;
-                    p
-                })
-                .collect::<Vec<String>>()
-                .join(",");
-            value_tuples.push(format!("({placeholders})"));
-        }
-
-        let sql = format!(
-            "INSERT INTO {table_name} ({columns}) VALUES {}",
-            value_tuples.join(",")
-        );
-
-        let mut arguments = DB::Arguments::default();
-        for entity in chunk_entities {
-            entity.bind_arguments(&mut arguments)?;
-        }
-        executor
-            .execute_query_with(AssertSqlSafe(sql), arguments)
-            .await?;
-    }
-
-    Ok(())
+/// Like [`generic_insert_many_without_id`] but with conflict handling.
+pub async fn generic_insert_many_without_id_on_conflict<S, DB, E>(
+    executor: E,
+    entities: Vec<S>,
+    batch_size: usize,
+    on_conflict: OnConflict,
+) -> sqlx::Result<()>
+where
+    E: ReusableExecutor<DB>,
+    DB: Database + SqlDialect + OnConflictSyntax,
+    S: Schema + IntoRow<DB>,
+    <DB as Database>::Arguments: IntoArguments<DB>,
+{
+    let conflict = InsertConflict::of::<DB>(&on_conflict);
+    insert_many_without_id_impl::<S, DB, E>(executor, entities, batch_size, conflict).await
 }
 
 /// Inserts many rows, with the id column (same shape as [`generic_insert_with_id`] per row).
@@ -366,7 +614,7 @@ where
 /// When `batch_size` is `0`, runs a single `INSERT` for all rows. Otherwise splits into multiple
 /// statements of at most `batch_size` rows each.
 pub async fn generic_insert_many_with_id<'c, S, DB, E>(
-    mut executor: E,
+    executor: E,
     entities: Vec<S>,
     batch_size: usize,
 ) -> sqlx::Result<()>
@@ -377,56 +625,34 @@ where
     S: Schema + IntoRow<DB> + HasId,
     <DB as Database>::Arguments: IntoArguments<DB>,
 {
-    if entities.is_empty() {
-        return Ok(());
+    insert_many_with_id_impl::<S, DB, E>(executor, entities, batch_size, InsertConflict::none())
+        .await
+}
+
+/// Like [`generic_insert_many_with_id`] but with conflict handling.
+pub async fn generic_insert_many_with_id_on_conflict<S, DB, E>(
+    executor: E,
+    entities: Vec<S>,
+    batch_size: usize,
+    on_conflict: OnConflict,
+) -> sqlx::Result<()>
+where
+    S::Id: for<'q> Encode<'q, DB> + Type<DB>,
+    E: ReusableExecutor<DB> + Send,
+    DB: Database + SqlDialect + OnConflictSyntax,
+    S: Schema + IntoRow<DB> + HasId,
+    <DB as Database>::Arguments: IntoArguments<DB>,
+{
+    let conflict = InsertConflict::of::<DB>(&on_conflict);
+    insert_many_with_id_impl::<S, DB, E>(executor, entities, batch_size, conflict).await
+}
+
+/// [`OnConflict::Update`] that targets the id column and overwrites every other column.
+pub fn upsert_by_id<S: HasId + HasColumns>() -> OnConflict {
+    OnConflict::Update {
+        target: vec![S::id_column()],
+        columns: <S as HasColumns>::columns(),
     }
-
-    let table_name = S::table_name();
-    let columns = comma_delimited_columns::<S>();
-
-    let cols_per_row = <S as Schema>::columns().len();
-
-    let mut rest = entities;
-
-    while !rest.is_empty() {
-        let chunk_len = if batch_size == 0 {
-            rest.len()
-        } else {
-            batch_size.min(rest.len())
-        };
-        let remainder = rest.split_off(chunk_len);
-
-        let mut placeholder_idx = 0;
-        let mut value_tuples = Vec::with_capacity(chunk_len);
-        for _ in 0..chunk_len {
-            let placeholders = (0..cols_per_row)
-                .map(|_| {
-                    let p = DB::format_placeholder(placeholder_idx);
-                    placeholder_idx += 1;
-                    p
-                })
-                .collect::<Vec<String>>()
-                .join(",");
-            value_tuples.push(format!("({placeholders})"));
-        }
-
-        let sql = format!(
-            "INSERT INTO {table_name} ({columns}) VALUES {}",
-            value_tuples.join(",")
-        );
-
-        let mut arguments = DB::Arguments::default();
-        for entity in rest {
-            arguments.add(entity.id()).map_err(sqlx::Error::Encode)?;
-            entity.bind_arguments(&mut arguments)?;
-        }
-        executor
-            .execute_query_with(AssertSqlSafe(sql), arguments)
-            .await?;
-        rest = remainder;
-    }
-
-    Ok(())
 }
 
 /// # Returns

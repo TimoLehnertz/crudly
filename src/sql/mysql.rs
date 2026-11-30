@@ -1,5 +1,11 @@
+use crate::sql::ConflictSql;
 use crate::sql::{
     LastInsertedRowId, RowsAffected, SqlDialect, reusable_executor::ReusableExecutor,
+};
+use crate::sql::{
+    OnConflict, OnConflictSyntax, generic_insert_many_with_id_on_conflict,
+    generic_insert_many_without_id_on_conflict, generic_insert_with_id_on_conflict,
+    generic_insert_without_id_on_conflict, upsert_by_id,
 };
 use crate::sql::{
     generic_delete_all, generic_delete_by_id, generic_id_exists, generic_insert_many_with_id,
@@ -11,6 +17,10 @@ use crate::{
     CrudlyDefault, DBAssignedId, DeleteAll, DeleteById, ExternallyAssignedId, HasId, IdExists,
     Insert, InsertMany, InsertManyNoId, InsertManyWithoutIds, InsertNoId, InsertWithoutId, IntoRow,
     NoId, Schema, SelectAll, SelectAllNoId, SelectById, SelectByIds, UpdateById,
+};
+use crate::{
+    InsertManyNoIdOrIgnore, InsertManyOrIgnore, InsertManyWithoutIdsOrIgnore, InsertNoIdOrIgnore,
+    InsertOrIgnore, InsertWithoutIdOrIgnore, Upsert, UpsertMany,
 };
 use sqlx::MySql;
 use sqlx::mysql::{MySqlQueryResult, MySqlRow};
@@ -24,6 +34,44 @@ impl SqlDialect for MySql {
 
     fn insert_defaults() -> &'static str {
         "() VALUES ()"
+    }
+}
+
+impl OnConflictSyntax for MySql {
+    fn conflict_sql(on_conflict: &OnConflict) -> ConflictSql {
+        match on_conflict {
+            OnConflict::Fail => ConflictSql::none(),
+            // `INSERT IGNORE` instead of a no-op `ON DUPLICATE KEY UPDATE id = id`: sqlx connects
+            // with CLIENT_FOUND_ROWS, so a no-op update reports 1 affected row and skipped rows
+            // could not be told apart from inserted ones.
+            OnConflict::DoNothing => ConflictSql {
+                insert_into: "INSERT IGNORE INTO",
+                suffix: String::new(),
+            },
+            // MySQL has no conflict target: any unique key triggers the update.
+            // `VALUES(col)` is deprecated since MySQL 8.0.20 in favour of a row alias, but the
+            // alias syntax is not supported by MariaDB.
+            // Nothing to update: a no-op assignment keeps the existing row and, unlike
+            // `INSERT IGNORE`, still fails on errors other than a duplicate key.
+            OnConflict::Update { target, columns } if columns.is_empty() => match target.first() {
+                Some(column) => ConflictSql {
+                    insert_into: "INSERT INTO",
+                    suffix: format!(" ON DUPLICATE KEY UPDATE \"{column}\"=\"{column}\""),
+                },
+                None => Self::conflict_sql(&OnConflict::DoNothing),
+            },
+            OnConflict::Update { target: _, columns } => ConflictSql {
+                insert_into: "INSERT INTO",
+                suffix: format!(
+                    " ON DUPLICATE KEY UPDATE {}",
+                    columns
+                        .iter()
+                        .map(|c| format!("\"{c}\"=VALUES(\"{c}\")"))
+                        .collect::<Vec<String>>()
+                        .join(",")
+                ),
+            },
+        }
     }
 }
 
@@ -235,6 +283,189 @@ where
     {
         async move {
             generic_insert_many_without_id::<Self, MySql, _>(executor, entities, batch_size).await
+        }
+    }
+}
+
+// ------------------------------- Conflict handling -------------------------------
+
+impl<T> InsertWithoutIdOrIgnore<MySql> for T
+where
+    T: CrudlyDefault + Schema + IntoRow<MySql> + DBAssignedId + Send,
+{
+    fn insert_or_ignore<'c, E>(
+        self,
+        executor: E,
+    ) -> impl Future<Output = sqlx::Result<Option<i64>>> + Send
+    where
+        E: Executor<'c, Database = MySql>,
+    {
+        async {
+            crate::sql::generic_insert_or_ignore_returning_id::<Self, MySql>(executor, self).await
+        }
+    }
+}
+
+impl<T> InsertManyWithoutIdsOrIgnore<MySql> for T
+where
+    T: CrudlyDefault + Schema + IntoRow<MySql> + DBAssignedId + Send,
+{
+    fn insert_many_or_ignore<E>(
+        entities: Vec<Self>,
+        batch_size: usize,
+        executor: E,
+    ) -> impl Future<Output = sqlx::Result<()>> + Send
+    where
+        E: ReusableExecutor<MySql> + Send,
+    {
+        async move {
+            generic_insert_many_without_id_on_conflict::<Self, MySql, _>(
+                executor,
+                entities,
+                batch_size,
+                OnConflict::DoNothing,
+            )
+            .await
+        }
+    }
+}
+
+impl<T> InsertOrIgnore<MySql> for T
+where
+    T: CrudlyDefault + Schema + HasId + IntoRow<MySql> + ExternallyAssignedId + Send,
+    for<'q> <T as HasId>::Id: Encode<'q, MySql> + Type<MySql>,
+    <T as HasId>::Id: 'static,
+{
+    fn insert_or_ignore<'c, E>(self, executor: E) -> impl Future<Output = sqlx::Result<bool>> + Send
+    where
+        E: Executor<'c, Database = MySql>,
+    {
+        async {
+            let result = generic_insert_with_id_on_conflict::<Self, MySql>(
+                executor,
+                self,
+                OnConflict::DoNothing,
+            )
+            .await?;
+            Ok(result.rows_affected() > 0)
+        }
+    }
+}
+
+impl<T> InsertManyOrIgnore<MySql> for T
+where
+    T: CrudlyDefault + Schema + HasId + IntoRow<MySql> + ExternallyAssignedId + Send,
+    for<'q> <T as HasId>::Id: Encode<'q, MySql> + Type<MySql>,
+    <T as HasId>::Id: 'static,
+{
+    fn insert_many_or_ignore<E>(
+        entities: Vec<Self>,
+        batch_size: usize,
+        executor: E,
+    ) -> impl Future<Output = sqlx::Result<()>> + Send
+    where
+        E: ReusableExecutor<MySql> + Send,
+    {
+        async move {
+            generic_insert_many_with_id_on_conflict::<Self, MySql, _>(
+                executor,
+                entities,
+                batch_size,
+                OnConflict::DoNothing,
+            )
+            .await
+        }
+    }
+}
+
+impl<T> InsertNoIdOrIgnore<MySql> for T
+where
+    T: CrudlyDefault + Schema + NoId + IntoRow<MySql> + Send,
+{
+    fn insert_or_ignore<'c, E>(self, executor: E) -> impl Future<Output = sqlx::Result<bool>> + Send
+    where
+        E: Executor<'c, Database = MySql>,
+    {
+        async move {
+            let result = generic_insert_without_id_on_conflict::<Self, MySql>(
+                executor,
+                self,
+                OnConflict::DoNothing,
+            )
+            .await?;
+            Ok(result.rows_affected() > 0)
+        }
+    }
+}
+
+impl<T> InsertManyNoIdOrIgnore<MySql> for T
+where
+    T: CrudlyDefault + Schema + NoId + IntoRow<MySql> + Send,
+{
+    fn insert_many_or_ignore<E>(
+        entities: Vec<Self>,
+        batch_size: usize,
+        executor: E,
+    ) -> impl Future<Output = sqlx::Result<()>> + Send
+    where
+        E: ReusableExecutor<MySql> + Send,
+    {
+        async move {
+            generic_insert_many_without_id_on_conflict::<Self, MySql, _>(
+                executor,
+                entities,
+                batch_size,
+                OnConflict::DoNothing,
+            )
+            .await
+        }
+    }
+}
+
+impl<T> Upsert<MySql> for T
+where
+    T: CrudlyDefault + Schema + HasId + IntoRow<MySql> + ExternallyAssignedId + Send,
+    for<'q> <T as HasId>::Id: Encode<'q, MySql> + Type<MySql>,
+    <T as HasId>::Id: 'static,
+{
+    fn upsert<'c, E>(self, executor: E) -> impl Future<Output = sqlx::Result<()>> + Send
+    where
+        E: Executor<'c, Database = MySql>,
+    {
+        async {
+            generic_insert_with_id_on_conflict::<Self, MySql>(
+                executor,
+                self,
+                upsert_by_id::<Self>(),
+            )
+            .await?;
+            Ok(())
+        }
+    }
+}
+
+impl<T> UpsertMany<MySql> for T
+where
+    T: CrudlyDefault + Schema + HasId + IntoRow<MySql> + ExternallyAssignedId + Send,
+    for<'q> <T as HasId>::Id: Encode<'q, MySql> + Type<MySql>,
+    <T as HasId>::Id: 'static,
+{
+    fn upsert_many<E>(
+        entities: Vec<Self>,
+        batch_size: usize,
+        executor: E,
+    ) -> impl Future<Output = sqlx::Result<()>> + Send
+    where
+        E: ReusableExecutor<MySql> + Send,
+    {
+        async move {
+            generic_insert_many_with_id_on_conflict::<Self, MySql, _>(
+                executor,
+                entities,
+                batch_size,
+                upsert_by_id::<Self>(),
+            )
+            .await
         }
     }
 }

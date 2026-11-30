@@ -203,3 +203,114 @@ pub trait InsertManyNoId<DB: Database>: Sized {
     where
         E: ReusableExecutor<DB> + Send;
 }
+
+// ---------------------------------------------------------------------------------------------
+// Conflict handling
+//
+// "Or ignore" skips rows that violate a uniqueness constraint (primary key or any `UNIQUE`):
+// - Postgres / SQLite: `INSERT ... ON CONFLICT DO NOTHING`
+// - MySQL: `INSERT IGNORE ...`. Note that MySQL's `IGNORE` also downgrades other errors (data
+//   truncation, invalid values, foreign key violations) to warnings.
+//
+// "Upsert" inserts or, when a row with the same id exists, overwrites all of its columns:
+// - Postgres / SQLite: `ON CONFLICT ("id") DO UPDATE SET "col" = excluded."col", ...`
+// - MySQL: `ON DUPLICATE KEY UPDATE "col" = VALUES("col"), ...`. MySQL cannot target the id
+//   column, so a conflict on *any* unique key updates that row.
+// ---------------------------------------------------------------------------------------------
+
+/// [`InsertWithoutId`] that skips the row if it conflicts with an existing one.
+pub trait InsertWithoutIdOrIgnore<DB: Database>: Sized {
+    /// # Returns
+    /// - `Some(id)`: the row was inserted and the database assigned `id`
+    /// - `None`: the row conflicted with an existing row and was skipped
+    fn insert_or_ignore<'c, E>(
+        self,
+        executor: E,
+    ) -> impl Future<Output = sqlx::Result<Option<i64>>> + Send
+    where
+        E: Executor<'c, Database = DB>;
+}
+
+/// [`InsertManyWithoutIds`] that skips rows that conflict with existing ones.
+pub trait InsertManyWithoutIdsOrIgnore<DB: Database>: Sized {
+    /// `batch_size`: max rows per `INSERT`; `0` means one statement for all rows.
+    fn insert_many_or_ignore<E>(
+        entities: Vec<Self>,
+        batch_size: usize,
+        executor: E,
+    ) -> impl Future<Output = sqlx::Result<()>> + Send
+    where
+        E: ReusableExecutor<DB> + Send;
+}
+
+/// [`Insert`] that skips the row if it conflicts with an existing one.
+pub trait InsertOrIgnore<DB: Database>: Sized {
+    /// # Returns
+    /// `true` if the row was inserted, `false` if it was skipped.
+    fn insert_or_ignore<'c, E>(
+        self,
+        executor: E,
+    ) -> impl Future<Output = sqlx::Result<bool>> + Send
+    where
+        E: Executor<'c, Database = DB>;
+}
+
+/// [`InsertMany`] that skips rows that conflict with existing ones.
+pub trait InsertManyOrIgnore<DB: Database>: Sized {
+    /// `batch_size`: max rows per `INSERT`; `0` means one statement for all rows.
+    fn insert_many_or_ignore<E>(
+        entities: Vec<Self>,
+        batch_size: usize,
+        executor: E,
+    ) -> impl Future<Output = sqlx::Result<()>> + Send
+    where
+        E: ReusableExecutor<DB> + Send;
+}
+
+/// [`InsertNoId`] that skips the row if it conflicts with an existing one.
+pub trait InsertNoIdOrIgnore<DB: Database>: Sized {
+    /// # Returns
+    /// `true` if the row was inserted, `false` if it was skipped.
+    fn insert_or_ignore<'c, E>(
+        self,
+        executor: E,
+    ) -> impl Future<Output = sqlx::Result<bool>> + Send
+    where
+        E: Executor<'c, Database = DB>;
+}
+
+/// [`InsertManyNoId`] that skips rows that conflict with existing ones.
+pub trait InsertManyNoIdOrIgnore<DB: Database>: Sized {
+    /// `batch_size`: max rows per `INSERT`; `0` means one statement for all rows.
+    fn insert_many_or_ignore<E>(
+        entities: Vec<Self>,
+        batch_size: usize,
+        executor: E,
+    ) -> impl Future<Output = sqlx::Result<()>> + Send
+    where
+        E: ReusableExecutor<DB> + Send;
+}
+
+/// Insert a row, or overwrite all columns of the existing row with the same id.
+/// Only available for [`ExternallyAssignedId`] entities.
+pub trait Upsert<DB: Database>: Sized {
+    fn upsert<'c, E>(self, executor: E) -> impl Future<Output = sqlx::Result<()>> + Send
+    where
+        E: Executor<'c, Database = DB>;
+}
+
+/// [`Upsert`] for many rows.
+///
+/// On Postgres, the same id must not appear twice within one batch
+/// (`ON CONFLICT DO UPDATE command cannot affect row a second time`).
+/// SQLite and MySQL apply duplicates in order, so the last one wins.
+pub trait UpsertMany<DB: Database>: Sized {
+    /// `batch_size`: max rows per `INSERT`; `0` means one statement for all rows.
+    fn upsert_many<E>(
+        entities: Vec<Self>,
+        batch_size: usize,
+        executor: E,
+    ) -> impl Future<Output = sqlx::Result<()>> + Send
+    where
+        E: ReusableExecutor<DB> + Send;
+}
