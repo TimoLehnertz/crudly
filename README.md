@@ -146,6 +146,14 @@ The following helpers are available:
 - [insert_many](InsertMany) (with id)
 - [insert](InsertNoId) (no id)
 - [insert_many](InsertManyNoId) (no id)
+- [insert_or_ignore](InsertWithoutIdOrIgnore) (without id)
+- [insert_many_or_ignore](InsertManyWithoutIdsOrIgnore) (without ids)
+- [insert_or_ignore](InsertOrIgnore) (with id)
+- [insert_many_or_ignore](InsertManyOrIgnore) (with id)
+- [insert_or_ignore](InsertNoIdOrIgnore) (no id)
+- [insert_many_or_ignore](InsertManyNoIdOrIgnore) (no id)
+- [upsert](Upsert) (with id)
+- [upsert_many](UpsertMany) (with id)
   However interacting with a DB via SQL is a somewhat opinionated matter.
   So all of these are gated behind the [CrudlyDefault] marker trait.
   To gain access you need to write:
@@ -163,6 +171,71 @@ impl<T> SelectAll<MySql> for T where T: CrudlyDefault + Schema + HasId {/* ... *
 If you need custom behavior, simply implement your own `SelectAll`, `SelectById`, etc.
 traits and then add blanked impls like the one above. If doing so, you might find the helpers
 defined in the [sql] module useful.
+
+### Conflict handling
+
+The `*_or_ignore` helpers skip rows that violate a uniqueness constraint (the primary key or any
+`UNIQUE` column) and insert the rest. The `upsert` helpers insert a row or, when a row with the
+same id already exists, overwrite all of its other columns. Upserts are only available for
+[externally assigned ids](ExternallyAssignedId), since the id is what identifies the existing row.
+
+What the single-row helpers return:
+- [`InsertWithoutIdOrIgnore::insert_or_ignore`]: `Some(id)` with the generated id, or `None`
+  if the row was skipped.
+- [`InsertOrIgnore::insert_or_ignore`] and [`InsertNoIdOrIgnore::insert_or_ignore`]: `true` if
+  the row was inserted, `false` if it was skipped.
+
+```rust
+#[derive(sqlx::FromRow, crudly::IntoRow, crudly::Schema, Debug, PartialEq)]
+#[crudly(external_ids)]
+struct User {
+    #[crudly(id)]
+    id: i64,
+    name: String,
+}
+impl CrudlyDefault for User {}
+
+#[tokio::main]
+async fn main() {
+    let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+    query("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL);")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let john = User { id: 1, name: "John".to_string() };
+    assert!(john.insert_or_ignore(&pool).await.unwrap());
+
+    // Id 1 exists: skipped.
+    let jane = User { id: 1, name: "Jane".to_string() };
+    assert!(!jane.insert_or_ignore(&pool).await.unwrap());
+
+    // Id 1 exists: its name is overwritten.
+    User { id: 1, name: "Jane".to_string() }.upsert(&pool).await.unwrap();
+    assert_eq!(
+        User::select_all(&pool).await.unwrap(),
+        vec![User { id: 1, name: "Jane".to_string() }]
+    );
+}
+```
+
+The databases spell this differently, and not everything carries over:
+
+| | Postgres / SQLite | MySQL |
+|---|---|---|
+| `*_or_ignore` | `INSERT ... ON CONFLICT DO NOTHING` | `INSERT IGNORE ...` |
+| `upsert` | `ON CONFLICT ("id") DO UPDATE SET "col" = excluded."col"` | `ON DUPLICATE KEY UPDATE "col" = VALUES("col")` |
+
+- MySQL's `INSERT IGNORE` also turns other errors into warnings, such as truncated values and
+  foreign key violations.
+- MySQL cannot target the id column, so a conflict on *any* unique key makes `upsert` update
+  that row. On Postgres and SQLite a conflict on another unique column still fails.
+- On Postgres, [`upsert_many`](UpsertMany) fails if the same id appears twice in one batch.
+  SQLite and MySQL apply such duplicates in order, so the last one wins.
+- A skipped row can still use up an auto-increment value, so generated ids can have gaps.
+
+For other conflict targets, such as a compound primary key, use the `*_on_conflict` functions
+in the [sql] module with an [`OnConflict`](sql::OnConflict) of your own.
 
 ## MSRV
 
