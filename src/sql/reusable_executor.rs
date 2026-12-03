@@ -19,10 +19,13 @@ use sqlx::{Database, Executor, Pool, Transaction, pool::PoolConnection};
 /// Tag::insert_many(tags, 100, &mut tx).await?;
 /// tx.commit().await?;
 /// ```
-pub trait ReusableExecutor {
+///
+/// Both the source and the executors it lends out are `Send`, so the futures of the batch
+/// functions can be spawned on a multi-threaded runtime.
+pub trait ReusableExecutor: Send {
     type Database: Database;
 
-    type Executor<'c>: Executor<'c, Database = Self::Database>
+    type Executor<'c>: Executor<'c, Database = Self::Database> + Send
     where
         Self: 'c;
 
