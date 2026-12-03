@@ -19,8 +19,10 @@ use sqlx::{Database, Executor, Pool, Transaction, pool::PoolConnection};
 /// Tag::insert_many(tags, 100, &mut tx).await?;
 /// tx.commit().await?;
 /// ```
-pub trait ReusableExecutor<DB: Database> {
-    type Executor<'c>: Executor<'c, Database = DB>
+pub trait ReusableExecutor {
+    type Database: Database;
+
+    type Executor<'c>: Executor<'c, Database = Self::Database>
     where
         Self: 'c;
 
@@ -28,10 +30,12 @@ pub trait ReusableExecutor<DB: Database> {
     fn executor(&mut self) -> Self::Executor<'_>;
 }
 
-impl<DB: Database> ReusableExecutor<DB> for Pool<DB>
+impl<DB: Database> ReusableExecutor for Pool<DB>
 where
     for<'e> &'e mut DB::Connection: Executor<'e, Database = DB>,
 {
+    type Database = DB;
+
     type Executor<'c>
         = &'c Pool<DB>
     where
@@ -42,10 +46,12 @@ where
     }
 }
 
-impl<'p, DB: Database> ReusableExecutor<DB> for &'p Pool<DB>
+impl<'p, DB: Database> ReusableExecutor for &'p Pool<DB>
 where
     for<'e> &'e mut DB::Connection: Executor<'e, Database = DB>,
 {
+    type Database = DB;
+
     type Executor<'c>
         = &'p Pool<DB>
     where
@@ -56,10 +62,12 @@ where
     }
 }
 
-impl<'t, DB: Database> ReusableExecutor<DB> for Transaction<'t, DB>
+impl<'t, DB: Database> ReusableExecutor for Transaction<'t, DB>
 where
     for<'e> &'e mut DB::Connection: Executor<'e, Database = DB>,
 {
+    type Database = DB;
+
     type Executor<'c>
         = &'c mut DB::Connection
     where
@@ -70,10 +78,12 @@ where
     }
 }
 
-impl<DB: Database> ReusableExecutor<DB> for PoolConnection<DB>
+impl<DB: Database> ReusableExecutor for PoolConnection<DB>
 where
     for<'e> &'e mut DB::Connection: Executor<'e, Database = DB>,
 {
+    type Database = DB;
+
     type Executor<'c>
         = &'c mut DB::Connection
     where
@@ -84,7 +94,9 @@ where
     }
 }
 
-impl<DB: Database, T: ReusableExecutor<DB> + ?Sized> ReusableExecutor<DB> for &mut T {
+impl<T: ReusableExecutor + ?Sized> ReusableExecutor for &mut T {
+    type Database = T::Database;
+
     type Executor<'c>
         = T::Executor<'c>
     where
@@ -100,7 +112,9 @@ impl<DB: Database, T: ReusableExecutor<DB> + ?Sized> ReusableExecutor<DB> for &m
 macro_rules! impl_for_connection {
     ($feature:literal, $db:ty, $connection:ty) => {
         #[cfg(feature = $feature)]
-        impl ReusableExecutor<$db> for $connection {
+        impl ReusableExecutor for $connection {
+            type Database = $db;
+
             type Executor<'c>
                 = &'c mut $connection
             where

@@ -156,7 +156,7 @@ pub trait InsertManyWithoutIds<DB: Database>: Sized {
         executor: E,
     ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
-        E: ReusableExecutor<DB> + Send;
+        E: ReusableExecutor<Database = DB> + Send;
 }
 
 pub trait Insert<DB: Database>: Sized {
@@ -172,7 +172,7 @@ pub trait InsertMany<DB: Database>: Sized {
         executor: E,
     ) -> impl Future<Output = sqlx::Result<()>>
     where
-        E: ReusableExecutor<DB> + Send;
+        E: ReusableExecutor<Database = DB> + Send;
 }
 
 /// `select_all` for entities with no id column. Blanket impl provided for types that implement
@@ -201,7 +201,7 @@ pub trait InsertManyNoId<DB: Database>: Sized {
         executor: E,
     ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
-        E: ReusableExecutor<DB> + Send;
+        E: ReusableExecutor<Database = DB> + Send;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -240,7 +240,7 @@ pub trait InsertManyWithoutIdsOrIgnore<DB: Database>: Sized {
         executor: E,
     ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
-        E: ReusableExecutor<DB> + Send;
+        E: ReusableExecutor<Database = DB> + Send;
 }
 
 /// [`Insert`] that skips the row if it conflicts with an existing one.
@@ -264,7 +264,7 @@ pub trait InsertManyOrIgnore<DB: Database>: Sized {
         executor: E,
     ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
-        E: ReusableExecutor<DB> + Send;
+        E: ReusableExecutor<Database = DB> + Send;
 }
 
 /// [`InsertNoId`] that skips the row if it conflicts with an existing one.
@@ -288,7 +288,7 @@ pub trait InsertManyNoIdOrIgnore<DB: Database>: Sized {
         executor: E,
     ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
-        E: ReusableExecutor<DB> + Send;
+        E: ReusableExecutor<Database = DB> + Send;
 }
 
 /// Insert a row, or overwrite all columns of the existing row with the same id.
@@ -312,5 +312,5 @@ pub trait UpsertMany<DB: Database>: Sized {
         executor: E,
     ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
-        E: ReusableExecutor<DB> + Send;
+        E: ReusableExecutor<Database = DB> + Send;
 }

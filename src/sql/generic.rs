@@ -413,7 +413,7 @@ async fn insert_many_without_id_impl<S, DB, E>(
     conflict: InsertConflict,
 ) -> sqlx::Result<()>
 where
-    E: ReusableExecutor<DB>,
+    E: ReusableExecutor<Database = DB>,
     DB: Database + SqlDialect,
     S: Schema + IntoRow<DB>,
     <DB as Database>::Arguments: IntoArguments<DB>,
@@ -448,7 +448,7 @@ async fn insert_many_with_id_impl<S, DB, E>(
 ) -> sqlx::Result<()>
 where
     S::Id: for<'q> Encode<'q, DB> + Type<DB>,
-    E: ReusableExecutor<DB> + Send,
+    E: ReusableExecutor<Database = DB> + Send,
     DB: Database + SqlDialect,
     S: Schema + IntoRow<DB> + HasId,
     <DB as Database>::Arguments: IntoArguments<DB>,
@@ -583,7 +583,7 @@ pub async fn generic_insert_many_without_id<S, DB, E>(
     batch_size: usize,
 ) -> sqlx::Result<()>
 where
-    E: ReusableExecutor<DB>,
+    E: ReusableExecutor<Database = DB>,
     DB: Database + SqlDialect,
     S: Schema + IntoRow<DB>,
     <DB as Database>::Arguments: IntoArguments<DB>,
@@ -600,7 +600,7 @@ pub async fn generic_insert_many_without_id_on_conflict<S, DB, E>(
     on_conflict: OnConflict,
 ) -> sqlx::Result<()>
 where
-    E: ReusableExecutor<DB>,
+    E: ReusableExecutor<Database = DB>,
     DB: Database + SqlDialect + OnConflictSyntax,
     S: Schema + IntoRow<DB>,
     <DB as Database>::Arguments: IntoArguments<DB>,
@@ -620,7 +620,7 @@ pub async fn generic_insert_many_with_id<'c, S, DB, E>(
 ) -> sqlx::Result<()>
 where
     S::Id: for<'q> Encode<'q, DB> + Type<DB>,
-    E: ReusableExecutor<DB> + Send,
+    E: ReusableExecutor<Database = DB> + Send,
     DB: Database + SqlDialect,
     S: Schema + IntoRow<DB> + HasId,
     <DB as Database>::Arguments: IntoArguments<DB>,
@@ -638,7 +638,7 @@ pub async fn generic_insert_many_with_id_on_conflict<S, DB, E>(
 ) -> sqlx::Result<()>
 where
     S::Id: for<'q> Encode<'q, DB> + Type<DB>,
-    E: ReusableExecutor<DB> + Send,
+    E: ReusableExecutor<Database = DB> + Send,
     DB: Database + SqlDialect + OnConflictSyntax,
     S: Schema + IntoRow<DB> + HasId,
     <DB as Database>::Arguments: IntoArguments<DB>,

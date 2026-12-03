@@ -209,7 +209,7 @@ where
 {
     async fn insert_many<E>(entities: Vec<Self>, batch_size: usize, executor: E) -> sqlx::Result<()>
     where
-        E: ReusableExecutor<Sqlite> + Send,
+        E: ReusableExecutor<Database = Sqlite> + Send,
     {
         generic_insert_many_without_id::<Self, Sqlite, _>(executor, entities, batch_size).await
     }
@@ -237,7 +237,7 @@ where
 {
     async fn insert_many<E>(entities: Vec<Self>, batch_size: usize, executor: E) -> sqlx::Result<()>
     where
-        E: ReusableExecutor<Sqlite> + Send,
+        E: ReusableExecutor<Database = Sqlite> + Send,
     {
         generic_insert_many_with_id::<Self, Sqlite, _>(executor, entities, batch_size).await
     }
