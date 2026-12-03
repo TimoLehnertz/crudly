@@ -433,8 +433,8 @@ where
         for entity in chunk {
             entity.bind_arguments(&mut arguments)?;
         }
-        executor
-            .execute_query_with(AssertSqlSafe(sql), arguments)
+        query_with(AssertSqlSafe(sql), arguments)
+            .execute(executor.executor())
             .await?;
     }
     Ok(())
@@ -466,8 +466,8 @@ where
             arguments.add(entity.id()).map_err(sqlx::Error::Encode)?;
             entity.bind_arguments(&mut arguments)?;
         }
-        executor
-            .execute_query_with(AssertSqlSafe(sql), arguments)
+        query_with(AssertSqlSafe(sql), arguments)
+            .execute(executor.executor())
             .await?;
     }
     Ok(())

@@ -1,111 +1,118 @@
-use sqlx::Database;
-use sqlx::Executor;
-use sqlx::IntoArguments;
-use sqlx::Pool;
-use sqlx::SqlSafeStr;
-use sqlx::query_with;
-use std::future::Future;
-use std::pin::Pin;
+use sqlx::{Database, Executor, Pool, Transaction, pool::PoolConnection};
 
-type ReusableExecutorFuture<'a> = Pin<Box<dyn Future<Output = sqlx::Result<()>> + Send + 'a>>;
-
+/// A source of [`Executor`]s that can be used for more than one query.
+///
+/// An [`Executor`] is consumed by every query. That costs nothing for `&Pool` (it is `Copy`), but
+/// `&mut Connection` can only be reused by reborrowing it. A `ReusableExecutor` owns or borrows
+/// the underlying pool, connection or transaction and lends out a fresh [`Executor`] per query.
+///
+/// Implemented for:
+/// - [`Pool`] and `&Pool`
+/// - [`Transaction`] and [`PoolConnection`]
+/// - the connection types of the enabled databases (`PgConnection`, `SqliteConnection`,
+///   `MySqlConnection`)
+/// - `&mut T` for every `T: ReusableExecutor`, so `&mut tx` can be passed while keeping `tx`
+///
+/// ```ignore
+/// let mut tx = pool.begin().await?;
+/// User::insert_many(users, 100, &mut tx).await?;
+/// Tag::insert_many(tags, 100, &mut tx).await?;
+/// tx.commit().await?;
+/// ```
 pub trait ReusableExecutor<DB: Database> {
-    fn execute_query_with<'a, 'q: 'a>(
-        &'a mut self,
-        sql: impl SqlSafeStr + Send + Sync + 'q,
-        arguments: DB::Arguments,
-    ) -> ReusableExecutorFuture<'a>;
-}
+    type Executor<'c>: Executor<'c, Database = DB>
+    where
+        Self: 'c;
 
-#[cfg(feature = "sqlite")]
-impl ReusableExecutor<sqlx::Sqlite> for &mut sqlx::SqliteConnection {
-    fn execute_query_with<'a, 'q: 'a>(
-        &'a mut self,
-        sql: impl SqlSafeStr + Send + Sync + 'q,
-        arguments: <sqlx::Sqlite as Database>::Arguments,
-    ) -> ReusableExecutorFuture<'a> {
-        Box::pin(async move {
-            query_with(sql, arguments).execute(&mut **self).await?;
-            Ok(())
-        })
-    }
-}
-
-#[cfg(feature = "postgres")]
-impl ReusableExecutor<sqlx::Postgres> for &mut sqlx::PgConnection {
-    fn execute_query_with<'a, 'q: 'a>(
-        &'a mut self,
-        sql: impl SqlSafeStr + Send + Sync + 'q,
-        arguments: <sqlx::Postgres as Database>::Arguments,
-    ) -> ReusableExecutorFuture<'a> {
-        Box::pin(async move {
-            query_with(sql, arguments).execute(&mut **self).await?;
-            Ok(())
-        })
-    }
-}
-
-#[cfg(feature = "mysql")]
-impl ReusableExecutor<sqlx::MySql> for &mut sqlx::MySqlConnection {
-    fn execute_query_with<'a, 'q: 'a>(
-        &'a mut self,
-        sql: impl SqlSafeStr + Send + Sync + 'q,
-        arguments: <sqlx::MySql as Database>::Arguments,
-    ) -> ReusableExecutorFuture<'a> {
-        Box::pin(async move {
-            query_with(sql, arguments).execute(&mut **self).await?;
-            Ok(())
-        })
-    }
+    /// Lends out an [`Executor`] for a single query.
+    fn executor(&mut self) -> Self::Executor<'_>;
 }
 
 impl<DB: Database> ReusableExecutor<DB> for Pool<DB>
 where
-    <DB as Database>::Arguments: IntoArguments<DB>,
     for<'e> &'e mut DB::Connection: Executor<'e, Database = DB>,
 {
-    fn execute_query_with<'a, 'q: 'a>(
-        &'a mut self,
-        sql: impl SqlSafeStr + Send + Sync + 'q,
-        arguments: DB::Arguments,
-    ) -> ReusableExecutorFuture<'a> {
-        Box::pin(async move {
-            query_with(sql, arguments).execute(&*self).await?;
-            Ok(())
-        })
+    type Executor<'c>
+        = &'c Pool<DB>
+    where
+        Self: 'c;
+
+    fn executor(&mut self) -> Self::Executor<'_> {
+        &*self
     }
 }
 
-impl<DB: Database> ReusableExecutor<DB> for &Pool<DB>
+impl<'p, DB: Database> ReusableExecutor<DB> for &'p Pool<DB>
 where
-    <DB as Database>::Arguments: IntoArguments<DB>,
     for<'e> &'e mut DB::Connection: Executor<'e, Database = DB>,
 {
-    fn execute_query_with<'a, 'q: 'a>(
-        &'a mut self,
-        sql: impl SqlSafeStr + Send + Sync + 'q,
-        arguments: DB::Arguments,
-    ) -> ReusableExecutorFuture<'a> {
-        Box::pin(async move {
-            query_with(sql, arguments).execute(*self).await?;
-            Ok(())
-        })
+    type Executor<'c>
+        = &'p Pool<DB>
+    where
+        Self: 'c;
+
+    fn executor(&mut self) -> Self::Executor<'_> {
+        *self
     }
 }
 
-impl<DB: Database> ReusableExecutor<DB> for &mut Pool<DB>
+impl<'t, DB: Database> ReusableExecutor<DB> for Transaction<'t, DB>
 where
-    <DB as Database>::Arguments: IntoArguments<DB>,
     for<'e> &'e mut DB::Connection: Executor<'e, Database = DB>,
 {
-    fn execute_query_with<'a, 'q: 'a>(
-        &'a mut self,
-        sql: impl SqlSafeStr + Send + Sync + 'q,
-        arguments: DB::Arguments,
-    ) -> ReusableExecutorFuture<'a> {
-        Box::pin(async move {
-            query_with(sql, arguments).execute(&**self).await?;
-            Ok(())
-        })
+    type Executor<'c>
+        = &'c mut DB::Connection
+    where
+        Self: 'c;
+
+    fn executor(&mut self) -> Self::Executor<'_> {
+        &mut **self
     }
 }
+
+impl<DB: Database> ReusableExecutor<DB> for PoolConnection<DB>
+where
+    for<'e> &'e mut DB::Connection: Executor<'e, Database = DB>,
+{
+    type Executor<'c>
+        = &'c mut DB::Connection
+    where
+        Self: 'c;
+
+    fn executor(&mut self) -> Self::Executor<'_> {
+        &mut **self
+    }
+}
+
+impl<DB: Database, T: ReusableExecutor<DB> + ?Sized> ReusableExecutor<DB> for &mut T {
+    type Executor<'c>
+        = T::Executor<'c>
+    where
+        Self: 'c;
+
+    fn executor(&mut self) -> Self::Executor<'_> {
+        (**self).executor()
+    }
+}
+
+/// Connections can't be covered by one generic impl: as far as coherence is concerned it would
+/// overlap with the [`Pool`] impl, because sqlx could implement `Connection` for `Pool`.
+macro_rules! impl_for_connection {
+    ($feature:literal, $db:ty, $connection:ty) => {
+        #[cfg(feature = $feature)]
+        impl ReusableExecutor<$db> for $connection {
+            type Executor<'c>
+                = &'c mut $connection
+            where
+                Self: 'c;
+
+            fn executor(&mut self) -> Self::Executor<'_> {
+                self
+            }
+        }
+    };
+}
+
+impl_for_connection!("postgres", sqlx::Postgres, sqlx::PgConnection);
+impl_for_connection!("sqlite", sqlx::Sqlite, sqlx::SqliteConnection);
+impl_for_connection!("mysql", sqlx::MySql, sqlx::MySqlConnection);
