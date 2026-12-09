@@ -205,11 +205,19 @@ impl<T> InsertManyWithoutIds<MySql> for T
 where
     T: CrudlyDefault + Schema + IntoRow<MySql> + DBAssignedId + Send,
 {
-    async fn insert_many<E>(entities: Vec<Self>, batch_size: usize, executor: E) -> sqlx::Result<()>
+    fn insert_many<E>(
+        entities: Vec<Self>,
+        batch_size: usize,
+        executor: E,
+    ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
-        E: ReusableExecutor<MySql> + Send,
+        E: ReusableExecutor<Database = MySql> + Send,
     {
-        generic_insert_many_without_id::<Self, MySql, _>(executor, entities, batch_size).await
+        // Not an `async fn`: callers could then not prove the future `Send` for a borrowed
+        // executor like `&mut E` (see rust-lang/rust#100013).
+        async move {
+            generic_insert_many_without_id::<Self, MySql, _>(executor, entities, batch_size).await
+        }
     }
 }
 
@@ -233,11 +241,19 @@ where
     for<'q> <T as HasId>::Id: Encode<'q, MySql> + Type<MySql>,
     <T as HasId>::Id: 'static,
 {
-    async fn insert_many<E>(entities: Vec<Self>, batch_size: usize, executor: E) -> sqlx::Result<()>
+    fn insert_many<E>(
+        entities: Vec<Self>,
+        batch_size: usize,
+        executor: E,
+    ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
-        E: ReusableExecutor<MySql> + Send,
+        E: ReusableExecutor<Database = MySql> + Send,
     {
-        generic_insert_many_with_id::<Self, MySql, _>(executor, entities, batch_size).await
+        // Not an `async fn`: callers could then not prove the future `Send` for a borrowed
+        // executor like `&mut E` (see rust-lang/rust#100013).
+        async move {
+            generic_insert_many_with_id::<Self, MySql, _>(executor, entities, batch_size).await
+        }
     }
 }
 
@@ -279,7 +295,7 @@ where
         executor: E,
     ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
-        E: ReusableExecutor<MySql> + Send,
+        E: ReusableExecutor<Database = MySql> + Send,
     {
         async move {
             generic_insert_many_without_id::<Self, MySql, _>(executor, entities, batch_size).await
@@ -316,7 +332,7 @@ where
         executor: E,
     ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
-        E: ReusableExecutor<MySql> + Send,
+        E: ReusableExecutor<Database = MySql> + Send,
     {
         async move {
             generic_insert_many_without_id_on_conflict::<Self, MySql, _>(
@@ -364,7 +380,7 @@ where
         executor: E,
     ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
-        E: ReusableExecutor<MySql> + Send,
+        E: ReusableExecutor<Database = MySql> + Send,
     {
         async move {
             generic_insert_many_with_id_on_conflict::<Self, MySql, _>(
@@ -408,7 +424,7 @@ where
         executor: E,
     ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
-        E: ReusableExecutor<MySql> + Send,
+        E: ReusableExecutor<Database = MySql> + Send,
     {
         async move {
             generic_insert_many_without_id_on_conflict::<Self, MySql, _>(
@@ -456,7 +472,7 @@ where
         executor: E,
     ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
-        E: ReusableExecutor<MySql> + Send,
+        E: ReusableExecutor<Database = MySql> + Send,
     {
         async move {
             generic_insert_many_with_id_on_conflict::<Self, MySql, _>(

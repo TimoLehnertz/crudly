@@ -191,7 +191,7 @@ where
         executor: E,
     ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
-        E: ReusableExecutor<Sqlite> + Send,
+        E: ReusableExecutor<Database = Sqlite> + Send,
     {
         // This can't be refactored to an async fn because that triggers the following when used in certain scenarios:
         // lifetime bound not satisfied
@@ -226,9 +226,9 @@ where
         entities: Vec<Self>,
         batch_size: usize,
         executor: E,
-    ) -> impl Future<Output = sqlx::Result<()>>
+    ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
-        E: ReusableExecutor<Sqlite> + Send,
+        E: ReusableExecutor<Database = Sqlite> + Send,
     {
         async move {
             generic_insert_many_with_id::<Self, Sqlite, _>(executor, entities, batch_size).await
@@ -274,7 +274,7 @@ where
         executor: E,
     ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
-        E: ReusableExecutor<Sqlite> + Send,
+        E: ReusableExecutor<Database = Sqlite> + Send,
     {
         async move {
             generic_insert_many_without_id::<Self, Sqlite, _>(executor, entities, batch_size).await
@@ -311,7 +311,7 @@ where
         executor: E,
     ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
-        E: ReusableExecutor<Sqlite> + Send,
+        E: ReusableExecutor<Database = Sqlite> + Send,
     {
         async move {
             generic_insert_many_without_id_on_conflict::<Self, Sqlite, _>(
@@ -359,7 +359,7 @@ where
         executor: E,
     ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
-        E: ReusableExecutor<Sqlite> + Send,
+        E: ReusableExecutor<Database = Sqlite> + Send,
     {
         async move {
             generic_insert_many_with_id_on_conflict::<Self, Sqlite, _>(
@@ -403,7 +403,7 @@ where
         executor: E,
     ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
-        E: ReusableExecutor<Sqlite> + Send,
+        E: ReusableExecutor<Database = Sqlite> + Send,
     {
         async move {
             generic_insert_many_without_id_on_conflict::<Self, Sqlite, _>(
@@ -451,7 +451,7 @@ where
         executor: E,
     ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
-        E: ReusableExecutor<Sqlite> + Send,
+        E: ReusableExecutor<Database = Sqlite> + Send,
     {
         async move {
             generic_insert_many_with_id_on_conflict::<Self, Sqlite, _>(
