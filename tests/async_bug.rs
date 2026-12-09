@@ -1,7 +1,7 @@
 use crudly::sql::{LastInsertedRowId, SqlDialect, generic_insert_returning_id};
 use crudly::{
-    CrudlyDefault, DeleteById, IdExists, Insert, InsertWithoutId, IntoRow, Schema, SelectAll,
-    SelectById, UpdateById,
+    CrudlyDefault, DeleteById, IdExists, Insert, InsertMany, InsertManyWithoutIds, InsertWithoutId,
+    IntoRow, Schema, SelectAll, SelectById, UpdateById,
 };
 use sqlx::{Database, Executor, IntoArguments, prelude::FromRow};
 
@@ -83,9 +83,17 @@ async fn _should_compile(pool: sqlx::SqlitePool) {
         User::select_all(&mut *con).await.unwrap();
         User::select_by_id(&1, &mut *con).await.unwrap();
 
-        // The fix is not applied for insert_many because it didn't work there for god knows why...
-        // User::insert_many(vec![User::default()], 10, &pool)
-        //     .await
-        //     .unwrap();
+        User::insert_many(vec![User::default()], 10, &pool)
+            .await
+            .unwrap();
+        User::insert_many(vec![User::default()], 10, &mut *con)
+            .await
+            .unwrap();
+        UserExternalIds::insert_many(vec![UserExternalIds::default()], 10, &pool)
+            .await
+            .unwrap();
+        UserExternalIds::insert_many(vec![UserExternalIds::default()], 10, &mut *con)
+            .await
+            .unwrap();
     });
 }
