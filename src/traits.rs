@@ -170,7 +170,7 @@ pub trait InsertMany<DB: Database>: Sized {
         entities: Vec<Self>,
         batch_size: usize,
         executor: E,
-    ) -> impl Future<Output = sqlx::Result<()>>
+    ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
         E: ReusableExecutor<Database = DB> + Send;
 }

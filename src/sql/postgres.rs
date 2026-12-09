@@ -198,11 +198,20 @@ impl<T> InsertManyWithoutIds<Postgres> for T
 where
     T: CrudlyDefault + Schema + IntoRow<Postgres> + DBAssignedId + Send,
 {
-    async fn insert_many<E>(entities: Vec<Self>, batch_size: usize, executor: E) -> sqlx::Result<()>
+    fn insert_many<E>(
+        entities: Vec<Self>,
+        batch_size: usize,
+        executor: E,
+    ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
         E: ReusableExecutor<Database = Postgres> + Send,
     {
-        generic_insert_many_without_id::<Self, Postgres, _>(executor, entities, batch_size).await
+        // Not an `async fn`: callers could then not prove the future `Send` for a borrowed
+        // executor like `&mut E` (see rust-lang/rust#100013).
+        async move {
+            generic_insert_many_without_id::<Self, Postgres, _>(executor, entities, batch_size)
+                .await
+        }
     }
 }
 
@@ -226,11 +235,19 @@ where
     for<'q> <T as HasId>::Id: Encode<'q, Postgres> + Type<Postgres>,
     <T as HasId>::Id: 'static,
 {
-    async fn insert_many<E>(entities: Vec<Self>, batch_size: usize, executor: E) -> sqlx::Result<()>
+    fn insert_many<E>(
+        entities: Vec<Self>,
+        batch_size: usize,
+        executor: E,
+    ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
         E: ReusableExecutor<Database = Postgres> + Send,
     {
-        generic_insert_many_with_id::<Self, Postgres, _>(executor, entities, batch_size).await
+        // Not an `async fn`: callers could then not prove the future `Send` for a borrowed
+        // executor like `&mut E` (see rust-lang/rust#100013).
+        async move {
+            generic_insert_many_with_id::<Self, Postgres, _>(executor, entities, batch_size).await
+        }
     }
 }
 

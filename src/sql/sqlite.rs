@@ -226,7 +226,7 @@ where
         entities: Vec<Self>,
         batch_size: usize,
         executor: E,
-    ) -> impl Future<Output = sqlx::Result<()>>
+    ) -> impl Future<Output = sqlx::Result<()>> + Send
     where
         E: ReusableExecutor<Database = Sqlite> + Send,
     {
