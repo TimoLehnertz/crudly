@@ -13,3 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `#[derive(Schema)]`. The columns then come from the named row type, and the field is converted
   to it with `TryInto` before binding. `#[sqlx(flatten, try_from = "Row")]` thereby works for both
   sqlx's `FromRow` and crudly's `IntoRow`, for example to store an enum as one flat row. See variants example.
+
+### Fixed
+
+- On Postgres, `insert` and `insert_or_ignore` for database-assigned ids failed for `serial` and
+  `smallserial` id columns: the returned id was decoded as `i64` but sent as `int4` / `int2`. It is
+  now cast to `int8` in the `RETURNING` clause.

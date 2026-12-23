@@ -70,7 +70,8 @@ where
     let insert =
         insert_sql::<Postgres>(S::table_name(), &<S as HasColumns>::columns(), 1, &conflict);
     let id_column = S::id_column();
-    let sql = format!("{insert} RETURNING \"{id_column}\"");
+    // Cast so `smallserial` (`int2`) and `serial` (`int4`) ids decode as `i64` too.
+    let sql = format!("{insert} RETURNING \"{id_column}\"::int8");
 
     let mut arguments = PgArguments::default();
     entity.bind_arguments(&mut arguments)?;
