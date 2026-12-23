@@ -191,10 +191,16 @@ pub(crate) fn parse_field_attrs(field: &Field) -> syn::Result<FieldAttrs> {
             "cannot use `json` and `flatten` together on the same field",
         ));
     }
-    if merged.flatten && (merged.try_from.is_some() || merged.try_into.is_some()) {
+    if merged.flatten
+        && merged
+            .try_from
+            .as_ref()
+            .or(merged.try_into.as_ref())
+            .is_some_and(try_target_is_string)
+    {
         return Err(syn::Error::new(
             field.span(),
-            "cannot use `flatten` with `try_from` / `try_into`",
+            "`flatten` with `try_from` / `try_into` needs a row type, not `String`",
         ));
     }
     if let (Some(a), Some(b)) = (&merged.try_from, &merged.try_into) {
@@ -465,6 +471,17 @@ fn add_field_encode_bounds(
     Ok(())
 }
 
+/// The type whose row mapping a flattened field uses: the `try_from` / `try_into` type if one is
+/// set, otherwise the field's own type.
+pub(crate) fn flatten_row_type(field: &Field, attrs: &FieldAttrs) -> Type {
+    attrs
+        .try_from
+        .as_ref()
+        .or(attrs.try_into.as_ref())
+        .cloned()
+        .unwrap_or_else(|| field.ty.clone())
+}
+
 fn field_binding_expr(field: &Field, attrs: &FieldAttrs) -> syn::Result<TokenStream> {
     let ident = field.ident.as_ref().expect("named field");
 
@@ -473,9 +490,18 @@ fn field_binding_expr(field: &Field, attrs: &FieldAttrs) -> syn::Result<TokenStr
     }
 
     if attrs.flatten {
-        let ty = &field.ty;
+        let row_ty = flatten_row_type(field, attrs);
+        if attrs.try_from.is_some() || attrs.try_into.is_some() {
+            return Ok(quote! {
+                {
+                    let __v: #row_ty = ::std::convert::TryInto::try_into(self.#ident)
+                        .map_err(|e| ::sqlx::Error::Encode(::std::boxed::Box::new(e)))?;
+                    <#row_ty as ::crudly::IntoRow<__CrudlyDb>>::bind_arguments(__v, arguments)?;
+                }
+            });
+        }
         return Ok(quote! {
-            <#ty as ::crudly::IntoRow<__CrudlyDb>>::bind_arguments(self.#ident, arguments)?;
+            <#row_ty as ::crudly::IntoRow<__CrudlyDb>>::bind_arguments(self.#ident, arguments)?;
         });
     }
 
@@ -537,9 +563,9 @@ fn into_row_columns_tokens_for_field(
         return Ok(quote! {});
     }
     if attrs.flatten {
-        let ty = &field.ty;
+        let row_ty = flatten_row_type(field, attrs);
         return Ok(quote! {
-            out.extend(<#ty as ::crudly::HasColumns>::columns());
+            out.extend(<#row_ty as ::crudly::HasColumns>::columns());
         });
     }
     Ok(quote! {
@@ -556,9 +582,9 @@ pub(crate) fn schema_columns_tokens_for_field(
         return Ok(quote! {});
     }
     if attrs.flatten {
-        let ty = &field.ty;
+        let row_ty = flatten_row_type(field, attrs);
         return Ok(quote! {
-            out.extend(<#ty as ::crudly::HasColumns>::columns());
+            out.extend(<#row_ty as ::crudly::HasColumns>::columns());
         });
     }
     Ok(quote! {
@@ -596,7 +622,8 @@ pub(crate) fn generics_with_predicates(
     g
 }
 
-/// `FieldTy: HasColumns` if the generated `columns()` body calls into this (flattened) field.
+/// `RowTy: HasColumns` if the generated `columns()` body calls into this (flattened) field, where
+/// `RowTy` is its [`flatten_row_type`].
 pub(crate) fn has_columns_predicate_for_field(
     field: &Field,
     attrs: &FieldAttrs,
@@ -605,8 +632,8 @@ pub(crate) fn has_columns_predicate_for_field(
     if attrs.skip || (skip_id && attrs.crudly_id) || !attrs.flatten {
         return None;
     }
-    let ty = &field.ty;
-    Some(parse_quote!(#ty: ::crudly::HasColumns))
+    let row_ty = flatten_row_type(field, attrs);
+    Some(parse_quote!(#row_ty: ::crudly::HasColumns))
 }
 
 pub fn expand_derive_into_row(input: DeriveInput) -> syn::Result<TokenStream> {
@@ -679,16 +706,16 @@ pub fn expand_derive_into_row(input: DeriveInput) -> syn::Result<TokenStream> {
             continue;
         }
         if fa.flatten {
-            let ty = &field.ty;
+            let row_ty = flatten_row_type(field, fa);
             push_pred_unique(
                 &mut preds,
                 &mut pred_seen,
-                parse_quote!(#ty: ::crudly::HasColumns),
+                parse_quote!(#row_ty: ::crudly::HasColumns),
             );
             push_pred_unique(
                 &mut preds,
                 &mut pred_seen,
-                parse_quote!(#ty: ::crudly::IntoRow<__CrudlyDb>),
+                parse_quote!(#row_ty: ::crudly::IntoRow<__CrudlyDb>),
             );
         }
         if let Some(u_ty) = fa.try_from.as_ref().or(fa.try_into.as_ref()) {

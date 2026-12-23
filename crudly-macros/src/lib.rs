@@ -18,6 +18,8 @@ use syn::parse_macro_input;
 ///
 /// Container: `rename_all`, `default` (via `#[sqlx(...)]` or `#[crudly(...)]`, not both for the same key).
 /// Fields: `rename`, `default`, `flatten`, `skip`, `id` (for `#[derive(Schema)]` only, via `#[crudly(id)]`), `try_from`, `try_into`, `json` / `json(nullable)`.
+/// With `flatten`, `try_from` / `try_into` name a row type instead: its columns are used, and the field
+/// is converted to it with [`TryInto`] before binding.
 /// If `try_from` / `try_into` target type is `String`, the expansion calls [`ToString::to_string`] on the
 /// field and binds that `String` (otherwise it uses [`TryInto`] to the given type).
 /// Enable the `json` feature on `crudly` / `crudly-macros` to expand `json` attributes.

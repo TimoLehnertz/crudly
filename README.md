@@ -129,6 +129,15 @@ Then crudly distinguishes between two types of ids:
   [external_ids example](https://docs.rs/crate/crudly/latest/source/examples/external_ids.rs) example.
   With this, the insert functions will just insert the id column like any other column and not return anything.
 
+### Row variants
+
+Some tables store rows of several variants, where the variant decides which columns hold data. Say `kind = 'car'`
+means `seats` must not be null, `kind = 'trailer'` means `payload_kg` must not be null, and a truck has both.
+In rust this is best represented with an enum. crudly handles this with `#[sqlx(flatten, try_from = "Row")]`:
+`Row` is a plain struct with every variant column as an `Option`, and the enum converts to it with `From` and
+back from it with `TryFrom`. sqlx reads the rows through it, crudly writes them through it.
+See the [variants example](https://docs.rs/crate/crudly/latest/source/examples/variants.rs) for a demo.
+
 ## CrudlyDefault
 
 The following helpers are available:
