@@ -732,3 +732,101 @@ pub fn expand_derive_into_row(input: DeriveInput) -> syn::Result<TokenStream> {
         #into_row_impl
     })
 }
+
+/// The type whose `None` [`IntoRowNulls`] binds for a field: the type [`IntoRow`] binds for it, so the
+/// `NULL` carries the same SQL type as a value would. `None` for fields that bind no column of
+/// their own (`skip`, `id`, `flatten`).
+fn null_bind_type(field: &Field, fa: &FieldAttrs) -> syn::Result<Option<Type>> {
+    if fa.skip || fa.flatten || fa.crudly_id {
+        return Ok(None);
+    }
+    if let Some(u) = fa.try_from.as_ref().or(fa.try_into.as_ref()) {
+        if try_target_is_string(u) {
+            return Ok(Some(parse_quote!(::std::string::String)));
+        }
+        return Ok(Some(u.clone()));
+    }
+    if let Some(json_attr) = fa.json {
+        let json_inner: Type = match json_attr {
+            JsonAttr::NonNullable => field.ty.clone(),
+            JsonAttr::Nullable => option_inner_type(&field.ty)?,
+        };
+        return Ok(Some(parse_quote!(::sqlx::types::Json<#json_inner>)));
+    }
+    Ok(Some(field.ty.clone()))
+}
+
+pub fn expand_derive_into_row_nulls(input: DeriveInput) -> syn::Result<TokenStream> {
+    let syn::Data::Struct(data) = &input.data else {
+        return Err(syn::Error::new(
+            input.span(),
+            "only structs are supported for `IntoRowNulls`",
+        ));
+    };
+    let syn::Fields::Named(fields_named) = &data.fields else {
+        return Err(syn::Error::new(
+            input.span(),
+            "only structs with named fields are supported for `IntoRowNulls`",
+        ));
+    };
+
+    let mut bind_fragments = Vec::new();
+    let mut preds: Vec<syn::WherePredicate> = Vec::new();
+    let mut pred_seen = BTreeSet::new();
+
+    for field in &fields_named.named {
+        let fa = parse_field_attrs(field)?;
+        if fa.skip || fa.crudly_id {
+            continue;
+        }
+        if fa.flatten {
+            let ty = &field.ty;
+            bind_fragments.push(quote! {
+                <#ty as ::crudly::IntoRowNulls<__CrudlyDb>>::bind_nulls(arguments)?;
+            });
+            push_pred_unique(
+                &mut preds,
+                &mut pred_seen,
+                parse_quote!(#ty: ::crudly::IntoRowNulls<__CrudlyDb>),
+            );
+            continue;
+        }
+        let Some(null_ty) = null_bind_type(field, &fa)? else {
+            continue;
+        };
+        bind_fragments.push(quote! {
+            arguments
+                .add(::std::option::Option::<#null_ty>::None)
+                .map_err(::sqlx::Error::Encode)?;
+        });
+        push_pred_unique(
+            &mut preds,
+            &mut pred_seen,
+            parse_quote!(::std::option::Option<#null_ty>: for<'q> ::sqlx::Encode<'q, __CrudlyDb> + ::sqlx::Type<__CrudlyDb>),
+        );
+    }
+
+    let ident = &input.ident;
+    let (_, ty_generics, _) = input.generics.split_for_impl();
+    // `HasColumns`, the supertrait, comes from `#[derive(IntoRow)]` or a manual impl.
+    let mut g = generics_with_crudly_db(&input);
+    for p in preds {
+        g.make_where_clause().predicates.push(p);
+    }
+    let (impl_generics, _, where_clause) = g.split_for_impl();
+
+    Ok(quote! {
+        impl #impl_generics ::crudly::IntoRowNulls<__CrudlyDb> for #ident #ty_generics
+        #where_clause
+        {
+            fn bind_nulls(
+                arguments: &mut <__CrudlyDb as ::sqlx::Database>::Arguments,
+            ) -> ::sqlx::Result<()> {
+                #[allow(unused_imports)]
+                use ::sqlx::Arguments as _;
+                #(#bind_fragments)*
+                Ok(())
+            }
+        }
+    })
+}

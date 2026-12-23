@@ -40,6 +40,69 @@ impl<DB: Database> IntoRow<DB> for () {
     }
 }
 
+/// Binds a `NULL` for every column of a row mapping, each carrying the SQL type of its column.
+///
+/// Use it when a row may be absent but its columns still have to be bound, for example when one
+/// table stores several variants of an enum and each variant fills its own columns. Binding these
+/// `NULL`s as one fixed type such as `Option::<i64>::None` does not work on Postgres: it sends
+/// them as `int8` parameters, which Postgres cannot assign to columns of most other types (enums,
+/// timestamps, json, ...).
+///
+/// With [`IntoRowNulls`], `Option<T>` implements [`IntoRow`]: `Some(row)` binds the row and `None`
+/// binds the `NULL`s:
+///
+/// ```
+/// # use crudly::{HasColumns, IntoRow, IntoRowNulls};
+/// #[derive(IntoRow, IntoRowNulls)]
+/// struct Address {
+///     street: String,
+///     city: String,
+/// }
+///
+/// #[derive(IntoRow)]
+/// struct User {
+///     name: String,
+///     #[crudly(flatten)]
+///     address: Option<Address>,
+/// }
+///
+/// assert_eq!(User::columns(), vec!["name", "street", "city"]);
+/// ```
+pub trait IntoRowNulls<DB: Database>: HasColumns {
+    /// Binds one `NULL` per column, in the same order as [`HasColumns::columns`].
+    /// Does **not** bind the id.
+    fn bind_nulls(arguments: &mut DB::Arguments) -> sqlx::Result<()>;
+}
+
+impl<DB: Database> IntoRowNulls<DB> for () {
+    fn bind_nulls(_: &mut DB::Arguments) -> sqlx::Result<()> {
+        Ok(())
+    }
+}
+
+/// An optional row has the columns of the row itself.
+impl<T: HasColumns> HasColumns for Option<T> {
+    fn columns() -> Vec<&'static str> {
+        T::columns()
+    }
+}
+
+/// `Some(row)` binds `row`, `None` binds a `NULL` for each of its columns.
+impl<DB: Database, T: IntoRow<DB> + IntoRowNulls<DB>> IntoRow<DB> for Option<T> {
+    fn bind_arguments(self, arguments: &mut DB::Arguments) -> sqlx::Result<()> {
+        match self {
+            Some(row) => row.bind_arguments(arguments),
+            None => T::bind_nulls(arguments),
+        }
+    }
+}
+
+impl<DB: Database, T: IntoRowNulls<DB>> IntoRowNulls<DB> for Option<T> {
+    fn bind_nulls(arguments: &mut DB::Arguments) -> sqlx::Result<()> {
+        T::bind_nulls(arguments)
+    }
+}
+
 pub trait HasId {
     type Id: Clone + Send + Sync;
 

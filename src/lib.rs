@@ -3,14 +3,14 @@
 //! Crudly helps you work with database entities in three ways:
 //!
 //! 1. **Traits** that describe how an entity maps to a database table. Table name, column names, Id column, and more.
-//! 2. **Derive macros** `#[derive(Schema)]` and `#[derive(IntoRow)]` which implement those traits for you.
+//! 2. **Derive macros** `#[derive(Schema)]`, `#[derive(IntoRow)]` and `#[derive(IntoRowNulls)]` which implement those traits for you.
 //! 3. **Opinionated CRUD implementations**—default implementations of `select_by_id()`, `insert()`, `update_by_id()`, and more for any type that implements the traits.
 //!
 //! Alternatively, you can write your own SQL helpers against the same traits and then reuse them for all your entity types.
 //!
 //! ## Features
 //!
-//! - `derive`: (Default) Enables the `#[derive(Schema)]` and `#[derive(IntoRow)]` macros
+//! - `derive`: (Default) Enables the `#[derive(Schema)]`, `#[derive(IntoRow)]` and `#[derive(IntoRowNulls)]` macros
 //! - `postgres`: Enables default crud implementations for postgres
 //! - `mysql`: Enables default crud implementations for MySQL
 //! - `sqlite`: Enables default crud implementations for sqlite
@@ -146,6 +146,13 @@
 //! [external_ids example](https://docs.rs/crate/crudly/latest/source/examples/external_ids.rs) example.
 //! With this, the insert functions will just insert the id column like any other column and not return anything.
 //!
+//! ### Row variants
+//!
+//! Some tables might have rows that are of some variant where if say type = "car" then the column seats must not be null.
+//! But if the type is truck then the trailer column might have some data. In rust this is best represented with enums.
+//! crudly simplifies this with the `IntoRowNulls` trait and its derive.
+//! See the [variants example](https://docs.rs/crate/crudly/latest/source/examples/variants.rs) for a demo.
+//!
 //! ## CrudlyDefault
 //! The following helpers are available:
 //!
@@ -264,6 +271,6 @@ pub mod sql;
 mod traits;
 
 #[cfg(feature = "derive")]
-pub use crudly_macros::{IntoRow, Schema};
+pub use crudly_macros::{IntoRow, IntoRowNulls, Schema};
 
 pub use traits::*;

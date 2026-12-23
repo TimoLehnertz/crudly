@@ -29,6 +29,24 @@ pub fn derive_into_row(input: TokenStream) -> TokenStream {
         .into()
 }
 
+/// Derives [`IntoRowNulls`](https://docs.rs/crudly/latest/crudly/trait.IntoRowNulls.html) for a struct.
+///
+/// Emits `impl<__CrudlyDb: Database> IntoRowNulls<__CrudlyDb>`, binding one `NULL` per column in
+/// [`HasColumns`](https://docs.rs/crudly/latest/crudly/trait.HasColumns.html) order. Each `NULL` is
+/// `Option::<T>::None` of the type `T` that [`IntoRow`](https://docs.rs/crudly/latest/crudly/trait.IntoRow.html)
+/// binds for that field (`Json<T>` for `json` fields, the target type for `try_from` / `try_into`),
+/// so it carries the SQL type of its column. Flattened fields delegate to their own `IntoRowNulls`.
+///
+/// Understands the same attributes as `#[derive(IntoRow)]`. Does not implement `HasColumns`:
+/// derive `IntoRow` too, or implement it by hand.
+#[proc_macro_derive(IntoRowNulls, attributes(crudly, sqlx))]
+pub fn derive_into_row_nulls(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as syn::DeriveInput);
+    into_row::expand_derive_into_row_nulls(input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
 /// Derives [`Schema`](https://docs.rs/crudly/latest/crudly/trait.Schema.html) (`table_name()` and `columns()`).
 ///
 /// If exactly one field is marked with `#[crudly(id)]`, also derives
