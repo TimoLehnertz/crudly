@@ -570,15 +570,18 @@ where
     }
 }
 
+// The functions that take a `ReusableExecutor` are no `async fn`s: callers could then not prove their
+// future `Send` for a borrowed executor like `&mut E` (rust-lang/rust#100013).
+
 /// Inserts many rows, omitting the id column (same shape as [`generic_insert_returning_id`] per row).
 ///
 /// When `batch_size` is `0`, runs a single `INSERT` for all rows. Otherwise splits into multiple
 /// statements of at most `batch_size` rows each.
-pub async fn generic_insert_many_without_id<S, DB, E>(
+pub fn generic_insert_many_without_id<S, DB, E>(
     executor: E,
     entities: Vec<S>,
     batch_size: usize,
-) -> sqlx::Result<()>
+) -> impl Future<Output = sqlx::Result<()>> + Send
 where
     E: ReusableExecutor<Database = DB>,
     DB: Database + SqlDialect,
@@ -586,16 +589,15 @@ where
     <DB as Database>::Arguments: IntoArguments<DB>,
 {
     insert_many_without_id_impl::<S, DB, E>(executor, entities, batch_size, InsertConflict::none())
-        .await
 }
 
 /// Like [`generic_insert_many_without_id`] but with conflict handling.
-pub async fn generic_insert_many_without_id_on_conflict<S, DB, E>(
+pub fn generic_insert_many_without_id_on_conflict<S, DB, E>(
     executor: E,
     entities: Vec<S>,
     batch_size: usize,
     on_conflict: OnConflict,
-) -> sqlx::Result<()>
+) -> impl Future<Output = sqlx::Result<()>> + Send
 where
     E: ReusableExecutor<Database = DB>,
     DB: Database + SqlDialect + OnConflictSyntax,
@@ -603,18 +605,18 @@ where
     <DB as Database>::Arguments: IntoArguments<DB>,
 {
     let conflict = InsertConflict::of::<DB>(&on_conflict);
-    insert_many_without_id_impl::<S, DB, E>(executor, entities, batch_size, conflict).await
+    insert_many_without_id_impl::<S, DB, E>(executor, entities, batch_size, conflict)
 }
 
 /// Inserts many rows, with the id column (same shape as [`generic_insert_with_id`] per row).
 ///
 /// When `batch_size` is `0`, runs a single `INSERT` for all rows. Otherwise splits into multiple
 /// statements of at most `batch_size` rows each.
-pub async fn generic_insert_many_with_id<'c, S, DB, E>(
+pub fn generic_insert_many_with_id<'c, S, DB, E>(
     executor: E,
     entities: Vec<S>,
     batch_size: usize,
-) -> sqlx::Result<()>
+) -> impl Future<Output = sqlx::Result<()>> + Send
 where
     S::Id: for<'q> Encode<'q, DB> + Type<DB>,
     E: ReusableExecutor<Database = DB> + Send,
@@ -623,16 +625,15 @@ where
     <DB as Database>::Arguments: IntoArguments<DB>,
 {
     insert_many_with_id_impl::<S, DB, E>(executor, entities, batch_size, InsertConflict::none())
-        .await
 }
 
 /// Like [`generic_insert_many_with_id`] but with conflict handling.
-pub async fn generic_insert_many_with_id_on_conflict<S, DB, E>(
+pub fn generic_insert_many_with_id_on_conflict<S, DB, E>(
     executor: E,
     entities: Vec<S>,
     batch_size: usize,
     on_conflict: OnConflict,
-) -> sqlx::Result<()>
+) -> impl Future<Output = sqlx::Result<()>> + Send
 where
     S::Id: for<'q> Encode<'q, DB> + Type<DB>,
     E: ReusableExecutor<Database = DB> + Send,
@@ -641,7 +642,7 @@ where
     <DB as Database>::Arguments: IntoArguments<DB>,
 {
     let conflict = InsertConflict::of::<DB>(&on_conflict);
-    insert_many_with_id_impl::<S, DB, E>(executor, entities, batch_size, conflict).await
+    insert_many_with_id_impl::<S, DB, E>(executor, entities, batch_size, conflict)
 }
 
 /// [`OnConflict::Update`] that targets the id column and overwrites every other column.
