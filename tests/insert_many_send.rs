@@ -1,5 +1,5 @@
-//! Compile-only checks: every `insert_many` future must be `Send` when it runs on an executor
-//! borrowed from a generic `E: ReusableExecutor`.
+//! Compile-only checks: every future of `insert_many` and `select_by_ids` must be `Send` when it runs
+//! on an executor borrowed from a generic `E: ReusableExecutor`.
 //!
 //! This is the shape of a repository that stores its executor and lends it out per call, e.g. a
 //! `#[async_trait]` method calling `T::insert_many(rows, n, &mut self.executor)`. When an impl is
@@ -9,10 +9,10 @@
 use std::{future::Future, pin::Pin};
 
 use crudly::{
-    CrudlyDefault, InsertMany, InsertManyNoId, InsertManyWithoutIds, IntoRow, Schema,
-    sql::ReusableExecutor,
+    CrudlyDefault, InsertMany, InsertManyNoId, InsertManyWithoutIds, IntoRow, Schema, SelectByIds,
+    sql::{ReusableExecutor, generic_select_by_ids},
 };
-use sqlx::{MySql, Postgres, Sqlite};
+use sqlx::{FromRow, MySql, Postgres, Sqlite};
 
 #[derive(IntoRow, Schema)]
 #[allow(dead_code)]
@@ -23,7 +23,7 @@ struct DbAssigned {
 }
 impl CrudlyDefault for DbAssigned {}
 
-#[derive(IntoRow, Schema)]
+#[derive(FromRow, IntoRow, Schema)]
 #[crudly(external_ids)]
 #[allow(dead_code)]
 struct ExternallyAssigned {
@@ -43,7 +43,8 @@ impl CrudlyDefault for WithoutId {}
 
 type SendFuture<'a> = Pin<Box<dyn Future<Output = sqlx::Result<()>> + Send + 'a>>;
 
-/// Holds an executor and inserts through a borrow of it, which is what `#[async_trait]` expands to.
+/// Holds an executor and runs its queries on a borrow of it, which is what `#[async_trait]` expands
+/// to.
 struct Repo<E>(E);
 
 macro_rules! assert_send_on_borrowed_executor {
@@ -55,6 +56,14 @@ macro_rules! assert_send_on_borrowed_executor {
                     <DbAssigned as InsertManyWithoutIds<$db>>::insert_many(vec![], 10, &mut self.0)
                         .await?;
                     <ExternallyAssigned as InsertMany<$db>>::insert_many(vec![], 10, &mut self.0)
+                        .await?;
+                    <ExternallyAssigned as SelectByIds<$db>>::select_by_ids(
+                        vec![],
+                        10,
+                        &mut self.0,
+                    )
+                    .await?;
+                    generic_select_by_ids::<ExternallyAssigned, $db, _>(&mut self.0, vec![], 10)
                         .await?;
                     <WithoutId as InsertManyNoId<$db>>::insert_many(vec![], 10, &mut self.0).await
                 })

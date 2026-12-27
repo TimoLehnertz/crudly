@@ -85,15 +85,15 @@ macro_rules! impl_crud {
                 + Send,
             for<'q> <T as HasId>::Id: Encode<'q, $db> + Type<$db>,
         {
-            async fn select_by_ids<'c, E>(
+            fn select_by_ids<E>(
                 ids: Vec<Self::Id>,
                 batch_size: usize,
                 executor: E,
-            ) -> sqlx::Result<Vec<Self>>
+            ) -> impl Future<Output = sqlx::Result<Vec<Self>>> + Send
             where
-                E: Executor<'c, Database = $db>,
+                E: ReusableExecutor<Database = $db> + Send,
             {
-                generic_select_by_ids(executor, ids, batch_size).await
+                generic_select_by_ids(executor, ids, batch_size)
             }
         }
 
