@@ -103,14 +103,18 @@ pub trait SelectById<DB: Database>: Sized + HasId {
 }
 
 pub trait SelectByIds<DB: Database>: Sized + HasId {
-    /// `batch_size`: max ids per `IN (...)` group; `0` means one group for all ids.
-    fn select_by_ids<'c, E>(
+    /// `batch_size`: max ids per `SELECT`; `0` means one statement for all ids.
+    ///
+    /// The rows are ordered by id only within a batch, and an id that is given twice returns its row
+    /// twice if the two are in different batches. With `0` neither happens, but databases limit how many
+    /// ids fit into one statement (SQLite: 32,766).
+    fn select_by_ids<E>(
         ids: Vec<Self::Id>,
         batch_size: usize,
         executor: E,
     ) -> impl Future<Output = sqlx::Result<Vec<Self>>> + Send
     where
-        E: Executor<'c, Database = DB>;
+        E: ReusableExecutor<Database = DB> + Send;
 }
 
 pub trait IdExists<DB: Database>: Sized + HasId {

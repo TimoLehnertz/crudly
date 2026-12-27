@@ -138,10 +138,11 @@ async fn test_select_by_ids() {
     assert_eq!(selected[0].id, 1);
     assert_eq!(selected[1].id, 3);
 
-    let selected_batched = UserExternalID::select_by_ids(vec![3, 1], 1, &pool)
+    // SQLite allows 32,766 ids per statement. The first batch has the row 1, the last one the row 3.
+    let ids = [1].into_iter().chain(4..35_000).chain([3]).collect();
+    let selected_batched = UserExternalID::select_by_ids(ids, 10_000, &pool)
         .await
         .unwrap();
-
     assert_eq!(selected, selected_batched);
 
     let none = UserExternalID::select_by_ids(vec![], 2, &pool)
