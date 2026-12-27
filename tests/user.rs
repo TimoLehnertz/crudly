@@ -166,13 +166,13 @@ where
     Self: for<'r> FromRow<'r, sqlx::sqlite::SqliteRow> + Unpin + Send,
     for<'q> <User as HasId>::Id: Encode<'q, Sqlite> + Type<Sqlite>,
 {
-    async fn select_by_ids<'c, E>(
+    async fn select_by_ids<E>(
         ids: Vec<Self::Id>,
         batch_size: usize,
         executor: E,
     ) -> sqlx::Result<Vec<Self>>
     where
-        E: Executor<'c, Database = Sqlite>,
+        E: ReusableExecutor<Database = Sqlite> + Send,
     {
         generic_select_by_ids(executor, ids, batch_size).await
     }

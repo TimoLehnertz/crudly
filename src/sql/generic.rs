@@ -124,59 +124,52 @@ where
         .await
 }
 
-pub async fn generic_select_by_ids<S, DB>(
-    executor: impl Executor<'_, Database = DB>,
+/// Selects the rows with the given ids.
+///
+/// When `batch_size` is `0`, runs a single `SELECT` for all ids. Otherwise splits into multiple
+/// statements of at most `batch_size` ids each. The rows are ordered by id only within a batch, and an
+/// id that is given twice returns its row twice if the two are in different batches.
+// Callers of an `async fn` could not prove their future `Send` for a borrowed executor like `&mut E`
+// (rust-lang/rust#100013).
+#[allow(clippy::manual_async_fn)]
+pub fn generic_select_by_ids<S, DB, E>(
+    mut executor: E,
     ids: Vec<S::Id>,
     batch_size: usize,
-) -> sqlx::Result<Vec<S>>
+) -> impl Future<Output = sqlx::Result<Vec<S>>> + Send
 where
+    E: ReusableExecutor<Database = DB>,
     DB: Database + SqlDialect,
     S::Id: for<'q> Encode<'q, DB> + Type<DB>,
-    S: Schema + HasId + for<'r> FromRow<'r, DB::Row> + Unpin,
+    S: Schema + HasId + for<'r> FromRow<'r, DB::Row> + Unpin + Send,
     <DB as Database>::Arguments: IntoArguments<DB>,
 {
-    if ids.is_empty() {
-        return Ok(Vec::new());
+    async move {
+        let mut selected = Vec::new();
+        if ids.is_empty() {
+            return Ok(selected);
+        }
+
+        let columns = quoted_columns::<DB>(&<S as Schema>::columns());
+        let table_name = S::table_name();
+        let id_column = quoted::<DB>(S::id_column());
+
+        for chunk in chunks(ids, batch_size) {
+            let placeholders = (0..chunk.len())
+                .map(DB::format_placeholder)
+                .collect::<Vec<String>>()
+                .join(",");
+            let sql = format!(
+                "SELECT {columns} FROM {table_name} WHERE {id_column} IN ({placeholders}) ORDER BY {id_column} ASC;"
+            );
+            let mut query = query_as(AssertSqlSafe(sql));
+            for id in chunk {
+                query = query.bind(id);
+            }
+            selected.extend(query.fetch_all(executor.executor()).await?);
+        }
+        Ok(selected)
     }
-
-    let columns = quoted_columns::<DB>(&<S as Schema>::columns());
-    let table_name = S::table_name();
-    let id_column = quoted::<DB>(S::id_column());
-    let ids_len = ids.len();
-    let in_group_size = if batch_size == 0 {
-        ids_len
-    } else {
-        batch_size.min(ids_len)
-    };
-
-    let mut next_placeholder_idx = 0;
-    let mut in_clauses = Vec::new();
-    let mut remaining = ids_len;
-    while remaining > 0 {
-        let current_group = in_group_size.min(remaining);
-        let placeholders = (0..current_group)
-            .map(|_| {
-                let placeholder = DB::format_placeholder(next_placeholder_idx);
-                next_placeholder_idx += 1;
-                placeholder
-            })
-            .collect::<Vec<String>>()
-            .join(",");
-        in_clauses.push(format!("{id_column} IN ({placeholders})"));
-        remaining -= current_group;
-    }
-
-    let sql = format!(
-        "SELECT {columns} FROM {table_name} WHERE {} ORDER BY {id_column} ASC;",
-        in_clauses.join(" OR ")
-    );
-
-    let mut query = query_as(AssertSqlSafe(sql));
-    for id in ids {
-        query = query.bind(id);
-    }
-
-    query.fetch_all(executor).await
 }
 
 pub async fn generic_id_exists<S, DB>(
@@ -353,13 +346,13 @@ pub(super) fn insert_sql<DB: Database + SqlDialect>(
     )
 }
 
-/// Splits `entities` into chunks of at most `batch_size` (`0` = one chunk).
-fn chunks<S>(entities: Vec<S>, batch_size: usize) -> Vec<Vec<S>> {
-    if batch_size == 0 || entities.len() <= batch_size {
-        return vec![entities];
+/// Splits `items` into chunks of at most `batch_size` (`0` = one chunk).
+fn chunks<T>(items: Vec<T>, batch_size: usize) -> Vec<Vec<T>> {
+    if batch_size == 0 || items.len() <= batch_size {
+        return vec![items];
     }
-    let mut out = Vec::with_capacity(entities.len().div_ceil(batch_size));
-    let mut iter = entities.into_iter().peekable();
+    let mut out = Vec::with_capacity(items.len().div_ceil(batch_size));
+    let mut iter = items.into_iter().peekable();
     while iter.peek().is_some() {
         out.push(iter.by_ref().take(batch_size).collect());
     }
