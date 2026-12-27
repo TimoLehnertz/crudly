@@ -218,7 +218,7 @@ pub trait InsertManyNoId<DB: Database>: Sized {
 //
 // "Upsert" inserts or, when a row with the same id exists, overwrites all of its columns:
 // - Postgres / SQLite: `ON CONFLICT ("id") DO UPDATE SET "col" = excluded."col", ...`
-// - MySQL: `ON DUPLICATE KEY UPDATE "col" = VALUES("col"), ...`. MySQL cannot target the id
+// - MySQL: ``ON DUPLICATE KEY UPDATE `col` = VALUES(`col`), ...``. MySQL cannot target the id
 //   column, so a conflict on *any* unique key updates that row.
 // ---------------------------------------------------------------------------------------------
 

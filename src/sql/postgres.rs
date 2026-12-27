@@ -33,7 +33,7 @@ impl SqlDialect for Postgres {
 
 impl OnConflictSyntax for Postgres {
     fn conflict_sql(on_conflict: &OnConflict) -> ConflictSql {
-        standard_conflict_sql(on_conflict)
+        standard_conflict_sql::<Postgres>(on_conflict)
     }
 }
 
