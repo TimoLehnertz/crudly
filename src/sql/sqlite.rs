@@ -120,7 +120,7 @@ where
     where
         E: ReusableExecutor<Database = Sqlite> + Send,
     {
-        async move { generic_select_by_ids(executor, ids, batch_size).await }
+        generic_select_by_ids(executor, ids, batch_size)
     }
 }
 

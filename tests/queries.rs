@@ -138,30 +138,16 @@ async fn test_select_by_ids() {
     assert_eq!(selected[0].id, 1);
     assert_eq!(selected[1].id, 3);
 
+    // SQLite allows 32,766 ids per statement. The first batch has the row 1, the last one the row 3.
+    let ids = [1].into_iter().chain(4..35_000).chain([3]).collect();
+    let selected_batched = UserExternalID::select_by_ids(ids, 10_000, &pool)
+        .await
+        .unwrap();
+    assert_eq!(selected, selected_batched);
+
     let none = UserExternalID::select_by_ids(vec![], 2, &pool)
         .await
         .unwrap();
 
     assert!(none.is_empty());
-}
-
-/// More ids than fit into one statement: SQLite allows 32,766 variables.
-#[tokio::test]
-async fn select_by_ids_in_batches() {
-    let pool = sqlite_mem().await;
-    let users: Vec<UserExternalID> = (0..35_000)
-        .map(|id| UserExternalID {
-            id,
-            ..Default::default()
-        })
-        .collect();
-    UserExternalID::insert_many(users.clone(), 10_000, &pool)
-        .await
-        .unwrap();
-
-    // The last batch has 5,000 ids.
-    let selected = UserExternalID::select_by_ids((0..35_000).collect(), 10_000, &pool)
-        .await
-        .unwrap();
-    assert!(selected == users);
 }
