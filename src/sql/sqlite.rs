@@ -7,7 +7,6 @@ use crate::{
 };
 use sqlx::sqlite::SqliteQueryResult;
 use sqlx::{Executor, Sqlite};
-use std::future::Future;
 
 impl SqlDialect for Sqlite {
     fn format_placeholder(_idx: usize) -> String {
@@ -54,11 +53,11 @@ impl<T> InsertWithoutId<Sqlite> for T
 where
     T: CrudlyDefault + Schema + IntoRow<Sqlite> + DBAssignedId + Send,
 {
-    fn insert<'c, E>(self, executor: E) -> impl Future<Output = sqlx::Result<i64>> + Send
+    async fn insert<'c, E>(self, executor: E) -> sqlx::Result<i64>
     where
         E: Executor<'c, Database = Sqlite>,
     {
-        async { generic_insert_returning_id::<Self, Sqlite>(executor, self).await }
+        generic_insert_returning_id::<Self, Sqlite>(executor, self).await
     }
 }
 
@@ -66,13 +65,10 @@ impl<T> InsertWithoutIdOrIgnore<Sqlite> for T
 where
     T: CrudlyDefault + Schema + IntoRow<Sqlite> + DBAssignedId + Send,
 {
-    fn insert_or_ignore<'c, E>(
-        self,
-        executor: E,
-    ) -> impl Future<Output = sqlx::Result<Option<i64>>> + Send
+    async fn insert_or_ignore<'c, E>(self, executor: E) -> sqlx::Result<Option<i64>>
     where
         E: Executor<'c, Database = Sqlite>,
     {
-        async { generic_insert_or_ignore_returning_id::<Self, Sqlite>(executor, self).await }
+        generic_insert_or_ignore_returning_id::<Self, Sqlite>(executor, self).await
     }
 }

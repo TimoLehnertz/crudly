@@ -22,7 +22,10 @@ use std::future::Future;
 /// inserts that return the id the database assigned: how to get it differs.
 ///
 /// A macro because impls that are generic over the database would keep users from implementing the
-/// traits for a database of their own.
+/// traits for a database type of another crate, such as `sqlx::Any`.
+///
+/// The helpers that take a [`ReusableExecutor`] are not `async fn`s: callers could then not prove
+/// their future `Send` for a borrowed executor like `&mut E` (see rust-lang/rust#100013).
 macro_rules! impl_crud {
     ($db:ty) => {
         impl<T> SelectAll<$db> for T
@@ -34,13 +37,11 @@ macro_rules! impl_crud {
                 + Unpin
                 + Send,
         {
-            fn select_all<'c, E>(
-                executor: E,
-            ) -> impl Future<Output = sqlx::Result<Vec<Self>>> + Send
+            async fn select_all<'c, E>(executor: E) -> sqlx::Result<Vec<Self>>
             where
                 E: Executor<'c, Database = $db>,
             {
-                async { generic_select_all(executor).await }
+                generic_select_all(executor).await
             }
         }
 
@@ -48,11 +49,11 @@ macro_rules! impl_crud {
         where
             T: CrudlyDefault + Schema + Send,
         {
-            fn delete_all<'c, E>(executor: E) -> impl Future<Output = sqlx::Result<()>> + Send
+            async fn delete_all<'c, E>(executor: E) -> sqlx::Result<()>
             where
                 E: Executor<'c, Database = $db>,
             {
-                async { generic_delete_all::<Self, $db>(executor).await }
+                generic_delete_all::<Self, $db>(executor).await
             }
         }
 
@@ -66,14 +67,11 @@ macro_rules! impl_crud {
                 + Send,
             for<'q> <T as HasId>::Id: Encode<'q, $db> + Type<$db>,
         {
-            fn select_by_id<'c, E>(
-                id: &Self::Id,
-                executor: E,
-            ) -> impl Future<Output = sqlx::Result<Option<Self>>> + Send
+            async fn select_by_id<'c, E>(id: &Self::Id, executor: E) -> sqlx::Result<Option<Self>>
             where
                 E: Executor<'c, Database = $db>,
             {
-                async { generic_select_by_id(executor, id).await }
+                generic_select_by_id(executor, id).await
             }
         }
 
@@ -87,15 +85,15 @@ macro_rules! impl_crud {
                 + Send,
             for<'q> <T as HasId>::Id: Encode<'q, $db> + Type<$db>,
         {
-            fn select_by_ids<'c, E>(
+            async fn select_by_ids<'c, E>(
                 ids: Vec<Self::Id>,
                 batch_size: usize,
                 executor: E,
-            ) -> impl Future<Output = sqlx::Result<Vec<Self>>> + Send
+            ) -> sqlx::Result<Vec<Self>>
             where
                 E: Executor<'c, Database = $db>,
             {
-                async move { generic_select_by_ids(executor, ids, batch_size).await }
+                generic_select_by_ids(executor, ids, batch_size).await
             }
         }
 
@@ -104,14 +102,11 @@ macro_rules! impl_crud {
             T: CrudlyDefault + Schema + HasId + Send,
             for<'q> <T as HasId>::Id: Encode<'q, $db> + Type<$db>,
         {
-            fn id_exists<'c, E>(
-                id: &Self::Id,
-                executor: E,
-            ) -> impl Future<Output = sqlx::Result<bool>> + Send
+            async fn id_exists<'c, E>(id: &Self::Id, executor: E) -> sqlx::Result<bool>
             where
                 E: Executor<'c, Database = $db>,
             {
-                async { generic_id_exists::<Self, $db>(executor, id).await }
+                generic_id_exists::<Self, $db>(executor, id).await
             }
         }
 
@@ -120,14 +115,11 @@ macro_rules! impl_crud {
             T: CrudlyDefault + Schema + HasId + IntoRow<$db> + Send,
             for<'q> <T as HasId>::Id: Encode<'q, $db> + Type<$db>,
         {
-            fn update_by_id<'c, E>(
-                self,
-                executor: E,
-            ) -> impl Future<Output = sqlx::Result<bool>> + Send
+            async fn update_by_id<'c, E>(self, executor: E) -> sqlx::Result<bool>
             where
                 E: Executor<'c, Database = $db>,
             {
-                async { generic_update_by_id(executor, self).await }
+                generic_update_by_id(executor, self).await
             }
         }
 
@@ -136,14 +128,11 @@ macro_rules! impl_crud {
             T: CrudlyDefault + Schema + HasId + Send,
             for<'q> <T as HasId>::Id: Encode<'q, $db> + Type<$db>,
         {
-            fn delete_by_id<'c, E>(
-                id: &Self::Id,
-                executor: E,
-            ) -> impl Future<Output = sqlx::Result<bool>> + Send
+            async fn delete_by_id<'c, E>(id: &Self::Id, executor: E) -> sqlx::Result<bool>
             where
                 E: Executor<'c, Database = $db>,
             {
-                async { generic_delete_by_id::<Self, $db>(executor, id).await }
+                generic_delete_by_id::<Self, $db>(executor, id).await
             }
         }
 
@@ -159,12 +148,7 @@ macro_rules! impl_crud {
             where
                 E: ReusableExecutor<Database = $db> + Send,
             {
-                // Not an `async fn`: callers could then not prove the future `Send` for a borrowed
-                // executor like `&mut E` (see rust-lang/rust#100013).
-                async move {
-                    generic_insert_many_without_id::<Self, $db, _>(executor, entities, batch_size)
-                        .await
-                }
+                generic_insert_many_without_id::<Self, $db, _>(executor, entities, batch_size)
             }
         }
 
@@ -174,11 +158,11 @@ macro_rules! impl_crud {
             for<'q> <T as HasId>::Id: Encode<'q, $db> + Type<$db>,
             <T as HasId>::Id: 'static,
         {
-            fn insert<'c, E>(self, executor: E) -> impl Future<Output = sqlx::Result<()>> + Send
+            async fn insert<'c, E>(self, executor: E) -> sqlx::Result<()>
             where
                 E: Executor<'c, Database = $db>,
             {
-                async { generic_insert_with_id::<Self, $db>(executor, self).await }
+                generic_insert_with_id::<Self, $db>(executor, self).await
             }
         }
 
@@ -196,12 +180,7 @@ macro_rules! impl_crud {
             where
                 E: ReusableExecutor<Database = $db> + Send,
             {
-                // Not an `async fn`: callers could then not prove the future `Send` for a borrowed
-                // executor like `&mut E` (see rust-lang/rust#100013).
-                async move {
-                    generic_insert_many_with_id::<Self, $db, _>(executor, entities, batch_size)
-                        .await
-                }
+                generic_insert_many_with_id::<Self, $db, _>(executor, entities, batch_size)
             }
         }
 
@@ -214,13 +193,11 @@ macro_rules! impl_crud {
                 + Unpin
                 + Send,
         {
-            fn select_all<'c, E>(
-                executor: E,
-            ) -> impl Future<Output = sqlx::Result<Vec<Self>>> + Send
+            async fn select_all<'c, E>(executor: E) -> sqlx::Result<Vec<Self>>
             where
                 E: Executor<'c, Database = $db>,
             {
-                async { generic_select_all_no_id(executor).await }
+                generic_select_all_no_id(executor).await
             }
         }
 
@@ -228,15 +205,13 @@ macro_rules! impl_crud {
         where
             T: CrudlyDefault + Schema + NoId + IntoRow<$db> + Send,
         {
-            fn insert<'c, E>(self, executor: E) -> impl Future<Output = sqlx::Result<()>> + Send
+            async fn insert<'c, E>(self, executor: E) -> sqlx::Result<()>
             where
                 E: Executor<'c, Database = $db>,
             {
-                async move {
-                    generic_insert_without_id::<Self, $db>(executor, self)
-                        .await
-                        .map(|_| ())
-                }
+                generic_insert_without_id::<Self, $db>(executor, self)
+                    .await
+                    .map(|_| ())
             }
         }
 
@@ -252,10 +227,7 @@ macro_rules! impl_crud {
             where
                 E: ReusableExecutor<Database = $db> + Send,
             {
-                async move {
-                    generic_insert_many_without_id::<Self, $db, _>(executor, entities, batch_size)
-                        .await
-                }
+                generic_insert_many_without_id::<Self, $db, _>(executor, entities, batch_size)
             }
         }
 
@@ -271,15 +243,12 @@ macro_rules! impl_crud {
             where
                 E: ReusableExecutor<Database = $db> + Send,
             {
-                async move {
-                    generic_insert_many_without_id_on_conflict::<Self, $db, _>(
-                        executor,
-                        entities,
-                        batch_size,
-                        OnConflict::DoNothing,
-                    )
-                    .await
-                }
+                generic_insert_many_without_id_on_conflict::<Self, $db, _>(
+                    executor,
+                    entities,
+                    batch_size,
+                    OnConflict::DoNothing,
+                )
             }
         }
 
@@ -289,22 +258,17 @@ macro_rules! impl_crud {
             for<'q> <T as HasId>::Id: Encode<'q, $db> + Type<$db>,
             <T as HasId>::Id: 'static,
         {
-            fn insert_or_ignore<'c, E>(
-                self,
-                executor: E,
-            ) -> impl Future<Output = sqlx::Result<bool>> + Send
+            async fn insert_or_ignore<'c, E>(self, executor: E) -> sqlx::Result<bool>
             where
                 E: Executor<'c, Database = $db>,
             {
-                async {
-                    let result = generic_insert_with_id_on_conflict::<Self, $db>(
-                        executor,
-                        self,
-                        OnConflict::DoNothing,
-                    )
-                    .await?;
-                    Ok(result.rows_affected() > 0)
-                }
+                let result = generic_insert_with_id_on_conflict::<Self, $db>(
+                    executor,
+                    self,
+                    OnConflict::DoNothing,
+                )
+                .await?;
+                Ok(result.rows_affected() > 0)
             }
         }
 
@@ -322,15 +286,12 @@ macro_rules! impl_crud {
             where
                 E: ReusableExecutor<Database = $db> + Send,
             {
-                async move {
-                    generic_insert_many_with_id_on_conflict::<Self, $db, _>(
-                        executor,
-                        entities,
-                        batch_size,
-                        OnConflict::DoNothing,
-                    )
-                    .await
-                }
+                generic_insert_many_with_id_on_conflict::<Self, $db, _>(
+                    executor,
+                    entities,
+                    batch_size,
+                    OnConflict::DoNothing,
+                )
             }
         }
 
@@ -338,22 +299,17 @@ macro_rules! impl_crud {
         where
             T: CrudlyDefault + Schema + NoId + IntoRow<$db> + Send,
         {
-            fn insert_or_ignore<'c, E>(
-                self,
-                executor: E,
-            ) -> impl Future<Output = sqlx::Result<bool>> + Send
+            async fn insert_or_ignore<'c, E>(self, executor: E) -> sqlx::Result<bool>
             where
                 E: Executor<'c, Database = $db>,
             {
-                async move {
-                    let result = generic_insert_without_id_on_conflict::<Self, $db>(
-                        executor,
-                        self,
-                        OnConflict::DoNothing,
-                    )
-                    .await?;
-                    Ok(result.rows_affected() > 0)
-                }
+                let result = generic_insert_without_id_on_conflict::<Self, $db>(
+                    executor,
+                    self,
+                    OnConflict::DoNothing,
+                )
+                .await?;
+                Ok(result.rows_affected() > 0)
             }
         }
 
@@ -369,15 +325,12 @@ macro_rules! impl_crud {
             where
                 E: ReusableExecutor<Database = $db> + Send,
             {
-                async move {
-                    generic_insert_many_without_id_on_conflict::<Self, $db, _>(
-                        executor,
-                        entities,
-                        batch_size,
-                        OnConflict::DoNothing,
-                    )
-                    .await
-                }
+                generic_insert_many_without_id_on_conflict::<Self, $db, _>(
+                    executor,
+                    entities,
+                    batch_size,
+                    OnConflict::DoNothing,
+                )
             }
         }
 
@@ -387,19 +340,17 @@ macro_rules! impl_crud {
             for<'q> <T as HasId>::Id: Encode<'q, $db> + Type<$db>,
             <T as HasId>::Id: 'static,
         {
-            fn upsert<'c, E>(self, executor: E) -> impl Future<Output = sqlx::Result<()>> + Send
+            async fn upsert<'c, E>(self, executor: E) -> sqlx::Result<()>
             where
                 E: Executor<'c, Database = $db>,
             {
-                async {
-                    generic_insert_with_id_on_conflict::<Self, $db>(
-                        executor,
-                        self,
-                        upsert_by_id::<Self>(),
-                    )
-                    .await?;
-                    Ok(())
-                }
+                generic_insert_with_id_on_conflict::<Self, $db>(
+                    executor,
+                    self,
+                    upsert_by_id::<Self>(),
+                )
+                .await?;
+                Ok(())
             }
         }
 
@@ -417,15 +368,12 @@ macro_rules! impl_crud {
             where
                 E: ReusableExecutor<Database = $db> + Send,
             {
-                async move {
-                    generic_insert_many_with_id_on_conflict::<Self, $db, _>(
-                        executor,
-                        entities,
-                        batch_size,
-                        upsert_by_id::<Self>(),
-                    )
-                    .await
-                }
+                generic_insert_many_with_id_on_conflict::<Self, $db, _>(
+                    executor,
+                    entities,
+                    batch_size,
+                    upsert_by_id::<Self>(),
+                )
             }
         }
     };

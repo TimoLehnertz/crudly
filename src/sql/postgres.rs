@@ -8,7 +8,6 @@ use crate::{
 };
 use sqlx::postgres::{PgArguments, PgQueryResult};
 use sqlx::{AssertSqlSafe, Executor, Postgres, query_scalar_with};
-use std::future::Future;
 
 impl SqlDialect for Postgres {
     fn format_placeholder(idx: usize) -> String {
@@ -70,11 +69,11 @@ impl<T> InsertWithoutId<Postgres> for T
 where
     T: CrudlyDefault + Schema + HasId + IntoRow<Postgres> + DBAssignedId + Send,
 {
-    fn insert<'c, E>(self, executor: E) -> impl Future<Output = sqlx::Result<i64>> + Send
+    async fn insert<'c, E>(self, executor: E) -> sqlx::Result<i64>
     where
         E: Executor<'c, Database = Postgres>,
     {
-        async { pg_insert(self, executor).await }
+        pg_insert(self, executor).await
     }
 }
 
@@ -82,13 +81,10 @@ impl<T> InsertWithoutIdOrIgnore<Postgres> for T
 where
     T: CrudlyDefault + Schema + IntoRow<Postgres> + DBAssignedId + Send,
 {
-    fn insert_or_ignore<'c, E>(
-        self,
-        executor: E,
-    ) -> impl Future<Output = sqlx::Result<Option<i64>>> + Send
+    async fn insert_or_ignore<'c, E>(self, executor: E) -> sqlx::Result<Option<i64>>
     where
         E: Executor<'c, Database = Postgres>,
     {
-        async { pg_insert_returning_id(self, executor, OnConflict::DoNothing).await }
+        pg_insert_returning_id(self, executor, OnConflict::DoNothing).await
     }
 }

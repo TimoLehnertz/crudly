@@ -7,7 +7,6 @@ use crate::{
 };
 use sqlx::mysql::MySqlQueryResult;
 use sqlx::{Executor, MySql};
-use std::future::Future;
 
 impl SqlDialect for MySql {
     fn format_placeholder(_idx: usize) -> String {
@@ -77,11 +76,11 @@ impl<T> InsertWithoutId<MySql> for T
 where
     T: CrudlyDefault + Schema + IntoRow<MySql> + DBAssignedId + Send,
 {
-    fn insert<'c, E>(self, executor: E) -> impl Future<Output = sqlx::Result<i64>> + Send
+    async fn insert<'c, E>(self, executor: E) -> sqlx::Result<i64>
     where
         E: Executor<'c, Database = MySql>,
     {
-        async { generic_insert_returning_id::<Self, MySql>(executor, self).await }
+        generic_insert_returning_id::<Self, MySql>(executor, self).await
     }
 }
 
@@ -89,13 +88,10 @@ impl<T> InsertWithoutIdOrIgnore<MySql> for T
 where
     T: CrudlyDefault + Schema + IntoRow<MySql> + DBAssignedId + Send,
 {
-    fn insert_or_ignore<'c, E>(
-        self,
-        executor: E,
-    ) -> impl Future<Output = sqlx::Result<Option<i64>>> + Send
+    async fn insert_or_ignore<'c, E>(self, executor: E) -> sqlx::Result<Option<i64>>
     where
         E: Executor<'c, Database = MySql>,
     {
-        async { generic_insert_or_ignore_returning_id::<Self, MySql>(executor, self).await }
+        generic_insert_or_ignore_returning_id::<Self, MySql>(executor, self).await
     }
 }
