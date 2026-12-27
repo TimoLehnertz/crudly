@@ -42,3 +42,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   column of the table as a string literal, so with a wrong id column `select_by_id`, `id_exists`,
   `update_by_id` and `delete_by_id` found nothing in place of an error.
 - Column names may contain quotes.
+- The error type of a `try_from` / `try_into` conversion no longer has to implement `std::error::Error`:
+  whatever converts into a boxed error works, such as `String`, like in sqlx's `FromRow`.

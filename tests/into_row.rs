@@ -254,3 +254,30 @@ fn crudly_container_attributes_work_for_both_derives() {
 
     assert_eq!(SchemaOnly::columns(), vec!["fullName", "born"]);
 }
+
+/// The error of a conversion may be anything that turns into a boxed error, like in sqlx's
+/// `FromRow`.
+#[test]
+fn try_into_with_a_string_error() {
+    struct Odd;
+
+    impl TryFrom<Odd> for String {
+        type Error = String;
+
+        fn try_from(_: Odd) -> Result<Self, String> {
+            Err("odd".into())
+        }
+    }
+
+    // The derive calls `to_string` for a target that is literally named `String`.
+    type Text = String;
+
+    #[derive(IntoRow)]
+    struct Row {
+        #[crudly(try_into = "Text")]
+        value: Odd,
+    }
+
+    let error = bind_mock(Row { value: Odd }, &mut MockArguments::default()).unwrap_err();
+    assert!(matches!(error, sqlx::Error::Encode(e) if e.to_string() == "odd"));
+}
