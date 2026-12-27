@@ -3,6 +3,7 @@ use std::collections::{BTreeSet, HashSet};
 use heck::{ToKebabCase, ToLowerCamelCase, ToShoutySnakeCase, ToSnakeCase, ToUpperCamelCase};
 use proc_macro2::{Span, TokenStream};
 use quote::{ToTokens, quote};
+use syn::ext::IdentExt;
 use syn::spanned::Spanned;
 use syn::{DeriveInput, Field, Ident, LitStr, Token, Type, parenthesized, parse_quote};
 
@@ -326,7 +327,7 @@ pub(crate) fn column_name_for_field(
         .ident
         .as_ref()
         .ok_or_else(|| syn::Error::new(field.span(), "tuple structs are not supported"))?;
-    let base = ident.to_string();
+    let base = ident.unraw().to_string();
     if let Some(r) = &attrs.rename {
         return Ok(r.clone());
     }
