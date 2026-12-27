@@ -268,7 +268,7 @@ fn conflict_sql_mysql() {
         MySql::conflict_sql(&update_by_id()),
         ConflictSql {
             insert_into: "INSERT INTO",
-            suffix: r#" ON DUPLICATE KEY UPDATE "name"=VALUES("name"),"email"=VALUES("email")"#
+            suffix: r#" ON DUPLICATE KEY UPDATE `name`=VALUES(`name`),`email`=VALUES(`email`)"#
                 .to_string(),
         }
     );
@@ -340,7 +340,7 @@ fn conflict_sql_update_without_columns() {
         MySql::conflict_sql(&update_nothing),
         ConflictSql {
             insert_into: "INSERT INTO",
-            suffix: r#" ON DUPLICATE KEY UPDATE "id"="id""#.to_string(),
+            suffix: r#" ON DUPLICATE KEY UPDATE `id`=`id`"#.to_string(),
         }
     );
 }
