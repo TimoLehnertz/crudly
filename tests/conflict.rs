@@ -238,14 +238,14 @@ fn insert_into(suffix: &str) -> ConflictSql {
 
 #[test]
 fn conflict_sql_postgres_and_sqlite() {
-    for sql in [
-        <Postgres as OnConflictSyntax>::conflict_sql,
-        <Sqlite as OnConflictSyntax>::conflict_sql,
-    ] {
-        assert_eq!(sql(&OnConflict::Fail), ConflictSql::none());
-        let do_nothing = insert_into(" ON CONFLICT DO NOTHING");
-        assert_eq!(sql(&OnConflict::DoNothing), do_nothing);
-    }
+    let do_nothing = insert_into(" ON CONFLICT DO NOTHING");
+    assert_eq!(
+        Postgres::conflict_sql(&OnConflict::Fail),
+        ConflictSql::none()
+    );
+    assert_eq!(Sqlite::conflict_sql(&OnConflict::Fail), ConflictSql::none());
+    assert_eq!(Postgres::conflict_sql(&OnConflict::DoNothing), do_nothing);
+    assert_eq!(Sqlite::conflict_sql(&OnConflict::DoNothing), do_nothing);
     assert_eq!(
         Postgres::conflict_sql(&update_by_id()),
         insert_into(
@@ -272,11 +272,7 @@ fn conflict_sql_mysql() {
     );
     assert_eq!(
         MySql::conflict_sql(&update_by_id()),
-        ConflictSql {
-            insert_into: "INSERT INTO",
-            suffix: r#" ON DUPLICATE KEY UPDATE `name`=VALUES(`name`),`email`=VALUES(`email`)"#
-                .to_string(),
-        }
+        insert_into(r#" ON DUPLICATE KEY UPDATE `name`=VALUES(`name`),`email`=VALUES(`email`)"#)
     );
 }
 
@@ -346,10 +342,7 @@ fn conflict_sql_update_without_columns() {
     );
     assert_eq!(
         MySql::conflict_sql(&update_nothing),
-        ConflictSql {
-            insert_into: "INSERT INTO",
-            suffix: r#" ON DUPLICATE KEY UPDATE `id`=`id`"#.to_string(),
-        }
+        insert_into(r#" ON DUPLICATE KEY UPDATE `id`=`id`"#)
     );
 }
 
