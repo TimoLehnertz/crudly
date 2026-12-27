@@ -170,7 +170,7 @@ version = "0.6.2"
 dependencies = [
  "crudly",
  "crudly-macros",
- "futures-core",
+ "futures-util",
  "log",
  "serde",
  "serde_json",
