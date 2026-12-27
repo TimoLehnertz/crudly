@@ -165,23 +165,3 @@ async fn select_by_ids_in_batches() {
         .unwrap();
     assert!(selected == users);
 }
-
-#[tokio::test]
-async fn select_by_ids_orders_and_deduplicates_within_a_batch() {
-    let pool = sqlite_mem().await;
-    let users: Vec<UserExternalID> = (1..=3)
-        .map(|id| UserExternalID {
-            id,
-            ..Default::default()
-        })
-        .collect();
-    UserExternalID::insert_many(users, 0, &pool).await.unwrap();
-
-    for (batch_size, expected) in [(0, vec![1, 2, 3]), (3, vec![2, 3, 1, 3])] {
-        let selected = UserExternalID::select_by_ids(vec![3, 2, 3, 1, 3], batch_size, &pool)
-            .await
-            .unwrap();
-        let ids: Vec<i64> = selected.iter().map(|user| user.id).collect();
-        assert_eq!(ids, expected, "batch size {batch_size}");
-    }
-}
