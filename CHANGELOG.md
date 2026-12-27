@@ -36,5 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   literals unless `ANSI_QUOTES` is set, so writes failed and selects returned the column names.
 - The id column is quoted in every statement. On Postgres, ids with upper case letters in their column
   name (such as `userId`) could be inserted but not selected, updated or deleted.
+- `#[derive(Schema)]` accepts `rename_all` and `default` in `#[crudly(...)]` on the struct, as
+  `#[derive(IntoRow)]` does, and can be derived alone on a struct with `#[sqlx(...)]` attributes.
 - The error type of a `try_from` / `try_into` conversion no longer has to implement `std::error::Error`:
   whatever converts into a boxed error works, such as `String`, like in sqlx's `FromRow`.

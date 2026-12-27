@@ -2,20 +2,13 @@ use crate::into_row;
 use heck::ToSnakeCase;
 use proc_macro2::TokenStream;
 use quote::quote;
-use std::collections::HashSet;
 use syn::spanned::Spanned;
-use syn::{Data, DeriveInput, Fields, LitStr};
+use syn::{Data, DeriveInput, Fields};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum IdStrategy {
     DbAssigned,
     External,
-}
-
-struct CrudlyAttrs {
-    table: Option<String>,
-    /// `None` means neither `db_ids` nor `external_ids` was supplied.
-    explicit_id_strategy: Option<IdStrategy>,
 }
 
 fn pluralize_ascii_identifier_base(snake_singular: &str) -> String {
@@ -36,77 +29,6 @@ fn pluralize_ascii_identifier_base(snake_singular: &str) -> String {
         format!("{w}es")
     } else {
         format!("{w}s")
-    }
-}
-
-impl CrudlyAttrs {
-    fn parse(input: &DeriveInput) -> syn::Result<Self> {
-        let mut seen = HashSet::<&'static str>::new();
-        let mut table = None;
-        let mut db_ids = false;
-        let mut external_ids = false;
-
-        for attr in &input.attrs {
-            if !attr.path().is_ident("crudly") {
-                continue;
-            }
-            attr.parse_nested_meta(|meta| {
-                let path = meta.path.clone();
-
-                fn merge(
-                    seen: &mut HashSet<&'static str>,
-                    key: &'static str,
-                    span: proc_macro2::Span,
-                ) -> syn::Result<()> {
-                    if !seen.insert(key) {
-                        return Err(syn::Error::new(
-                            span,
-                            format!("duplicate `#[crudly({key})]` on the same type"),
-                        ));
-                    }
-                    Ok(())
-                }
-
-                if meta.path.is_ident("table") {
-                    merge(&mut seen, "table", path.span())?;
-                    meta.input.parse::<syn::Token![=]>()?;
-                    let lit: LitStr = meta.input.parse()?;
-                    table = Some(lit.value());
-                } else if meta.path.is_ident("db_ids") {
-                    merge(&mut seen, "db_ids", path.span())?;
-                    db_ids = true;
-                } else if meta.path.is_ident("external_ids") {
-                    merge(&mut seen, "external_ids", path.span())?;
-                    external_ids = true;
-                } else {
-                    return Err(syn::Error::new_spanned(
-                        path,
-                        "unknown `#[crudly(...)]` for `Schema` (expected table, db_ids, external_ids)",
-                    ));
-                }
-                Ok(())
-            })?;
-        }
-
-        if db_ids && external_ids {
-            return Err(syn::Error::new(
-                input.span(),
-                "`#[crudly(db_ids)]` and `#[crudly(external_ids)]` are mutually exclusive",
-            ));
-        }
-
-        let explicit_id_strategy = if external_ids {
-            Some(IdStrategy::External)
-        } else if db_ids {
-            Some(IdStrategy::DbAssigned)
-        } else {
-            None
-        };
-
-        Ok(CrudlyAttrs {
-            table,
-            explicit_id_strategy,
-        })
     }
 }
 
@@ -137,9 +59,7 @@ fn where_tokens(generics: &syn::Generics) -> TokenStream {
 
 impl CrudlyParsed {
     fn parse(input: &DeriveInput, derive_name: &str) -> syn::Result<Self> {
-        let attrs = CrudlyAttrs::parse(input)?;
-        let container = into_row::parse_container_attrs(input)?;
-        let rename_all = container.rename_all;
+        let attrs = into_row::parse_container_attrs(input)?;
         let ident = input.ident.clone();
 
         let data_struct = match &input.data {
@@ -182,7 +102,7 @@ impl CrudlyParsed {
 
         let id_info = match id_marked.len() {
             0 => {
-                if attrs.explicit_id_strategy.is_some() {
+                if attrs.db_ids || attrs.external_ids {
                     return Err(syn::Error::new(
                         input.span(),
                         "`#[crudly(db_ids)]` / `#[crudly(external_ids)]` require exactly one field marked with `#[crudly(id)]`",
@@ -194,8 +114,13 @@ impl CrudlyParsed {
                 let (id_field, id_fa) = (&id_marked[0].0, &id_marked[0].1);
                 let id_ident = id_field.ident.as_ref().unwrap().clone();
                 let id_ty = id_field.ty.clone();
-                let id_column_lit = into_row::column_name_for_field(id_field, id_fa, rename_all)?;
-                let strategy = attrs.explicit_id_strategy.unwrap_or(IdStrategy::DbAssigned);
+                let id_column_lit =
+                    into_row::column_name_for_field(id_field, id_fa, attrs.rename_all)?;
+                let strategy = if attrs.external_ids {
+                    IdStrategy::External
+                } else {
+                    IdStrategy::DbAssigned
+                };
                 Some(IdInfo {
                     id_ident,
                     id_ty,
@@ -213,10 +138,9 @@ impl CrudlyParsed {
             }
         };
 
-        let table_str = match &attrs.table {
-            Some(t) => t.clone(),
-            None => pluralize_ascii_identifier_base(&ident.to_string().to_snake_case()),
-        };
+        let table_str = attrs
+            .table
+            .unwrap_or_else(|| pluralize_ascii_identifier_base(&ident.to_string().to_snake_case()));
 
         Ok(CrudlyParsed {
             ident,
