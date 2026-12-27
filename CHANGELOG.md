@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to it with `TryInto` before binding. `#[sqlx(flatten, try_from = "Row")]` thereby works for both
   sqlx's `FromRow` and crudly's `IntoRow`, for example to store an enum as one flat row. See variants example.
 
+### Changed
+
+- **Breaking:** `select_by_ids` runs one `SELECT` per batch, as `insert_many` does, instead of one
+  statement for all batches. With a `batch_size` it can therefore take more ids than fit into one
+  statement. Rows are ordered by id only within a batch, and an id that is given twice returns its row
+  twice if the two are in different batches. A `batch_size` of `0` still runs one statement for all ids.
+  The executor has to be a `ReusableExecutor` (a pool, a connection, a transaction or a `&mut` of one)
+  instead of any `Executor`. This applies to `SelectByIds` and `generic_select_by_ids`.
+
 ### Fixed
 
 - On Postgres, `insert` and `insert_or_ignore` for database-assigned ids failed for `serial` and
@@ -21,3 +30,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now cast to `int8` in the `RETURNING` clause.
 - Fields with a raw identifier such as `r#type` map to the column `type`, like in sqlx's `FromRow`,
   instead of `r#type`.
+- `select_by_ids` failed on SQLite with "Expression tree is too large" when the ids made more than 1000
+  batches, and with "too many SQL variables" for more than 32,766 ids. See "Changed".
