@@ -66,7 +66,6 @@ pub(crate) struct ContainerAttrs {
 #[derive(Clone)]
 pub(crate) struct FieldAttrs {
     rename: Option<String>,
-    field_default: bool,
     pub(crate) flatten: bool,
     skip: bool,
     /// Primary key field for `#[derive(Schema)]`; omitted from [`HasColumns`] / bind like `skip`.
@@ -81,7 +80,6 @@ impl FieldAttrs {
     fn empty() -> Self {
         Self {
             rename: None,
-            field_default: false,
             flatten: false,
             skip: false,
             crudly_id: false,
@@ -134,7 +132,8 @@ fn parse_field_nested(
         let ty: Type = lit.parse()?;
         merge_field_key(attrs, "try_into", lit.span(), |a| a.try_into = Some(ty))?;
     } else if meta.path.is_ident("default") {
-        merge_field_key(attrs, "default", path.span(), |a| a.field_default = true)?;
+        // Only affects reading rows.
+        merge_field_key(attrs, "default", path.span(), |_| {})?;
     } else if meta.path.is_ident("flatten") {
         merge_field_key(attrs, "flatten", path.span(), |a| a.flatten = true)?;
     } else if meta.path.is_ident("skip") {
@@ -359,31 +358,15 @@ fn try_target_is_string(ty: &Type) -> bool {
 }
 
 fn option_inner_type(ty: &Type) -> syn::Result<Type> {
-    let Type::Path(p) = ty else {
-        return Err(syn::Error::new_spanned(
-            ty,
-            "`json(nullable)` requires field type `Option<T>`",
-        ));
-    };
-    let Some(last) = p.path.segments.last() else {
-        return Err(syn::Error::new_spanned(
-            ty,
-            "`json(nullable)` requires field type `Option<T>`",
-        ));
-    };
-    if last.ident != "Option" {
-        return Err(syn::Error::new_spanned(
-            ty,
-            "`json(nullable)` requires field type `Option<T>`",
-        ));
+    let inner = match ty {
+        Type::Path(p) => p.path.segments.last().filter(|s| s.ident == "Option"),
+        _ => None,
     }
-    let syn::PathArguments::AngleBracketed(ab) = &last.arguments else {
-        return Err(syn::Error::new_spanned(
-            ty,
-            "`json(nullable)` requires field type `Option<T>`",
-        ));
-    };
-    let Some(syn::GenericArgument::Type(inner)) = ab.args.first() else {
+    .and_then(|option| match &option.arguments {
+        syn::PathArguments::AngleBracketed(ab) => ab.args.first(),
+        _ => None,
+    });
+    let Some(syn::GenericArgument::Type(inner)) = inner else {
         return Err(syn::Error::new_spanned(
             ty,
             "`json(nullable)` requires field type `Option<T>`",
@@ -531,42 +514,24 @@ fn field_binding_expr(field: &Field, attrs: &FieldAttrs) -> syn::Result<TokenStr
     })
 }
 
-fn into_row_columns_tokens_for_field(
+/// Appends the field's non-id columns to `out`.
+pub(crate) fn columns_tokens_for_field(
     field: &Field,
     attrs: &FieldAttrs,
     sql_name: &str,
-) -> syn::Result<TokenStream> {
+) -> TokenStream {
     if attrs.skip || attrs.crudly_id {
-        return Ok(quote! {});
+        return quote! {};
     }
     if attrs.flatten {
         let row_ty = flatten_row_type(field, attrs);
-        return Ok(quote! {
+        return quote! {
             out.extend(<#row_ty as ::crudly::HasColumns>::columns());
-        });
+        };
     }
-    Ok(quote! {
+    quote! {
         out.push(#sql_name);
-    })
-}
-
-pub(crate) fn schema_columns_tokens_for_field(
-    field: &Field,
-    attrs: &FieldAttrs,
-    sql_name: &str,
-) -> syn::Result<TokenStream> {
-    if attrs.skip {
-        return Ok(quote! {});
     }
-    if attrs.flatten {
-        let row_ty = flatten_row_type(field, attrs);
-        return Ok(quote! {
-            out.extend(<#row_ty as ::crudly::HasColumns>::columns());
-        });
-    }
-    Ok(quote! {
-        out.push(#sql_name);
-    })
 }
 
 /// Adds `__CrudlyDb: Database` for the `IntoRow<__CrudlyDb>` impl (name avoids colliding with user generics).
@@ -604,9 +569,8 @@ pub(crate) fn generics_with_predicates(
 pub(crate) fn has_columns_predicate_for_field(
     field: &Field,
     attrs: &FieldAttrs,
-    skip_id: bool,
 ) -> Option<syn::WherePredicate> {
-    if attrs.skip || (skip_id && attrs.crudly_id) || !attrs.flatten {
+    if attrs.skip || !attrs.flatten {
         return None;
     }
     let row_ty = flatten_row_type(field, attrs);
@@ -641,7 +605,7 @@ pub fn expand_derive_into_row(input: DeriveInput) -> syn::Result<TokenStream> {
             saw_non_skip = true;
         }
         let sql_name = column_name_for_field(field, &fa, rename_all)?;
-        column_fragments.push(into_row_columns_tokens_for_field(field, &fa, &sql_name)?);
+        column_fragments.push(columns_tokens_for_field(field, &fa, &sql_name));
         parsed.push((field, fa));
     }
 
@@ -657,7 +621,7 @@ pub fn expand_derive_into_row(input: DeriveInput) -> syn::Result<TokenStream> {
         &input.generics,
         parsed
             .iter()
-            .filter_map(|(field, fa)| has_columns_predicate_for_field(field, fa, true)),
+            .filter_map(|(field, fa)| has_columns_predicate_for_field(field, fa)),
     );
     let (hc_impl_generics, hc_ty_generics, hc_where_clause) = hc_generics.split_for_impl();
 

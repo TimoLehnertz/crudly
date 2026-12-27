@@ -39,13 +39,16 @@ struct IdInfo {
     strategy: IdStrategy,
 }
 
-/// Parsed struct + id metadata shared by `Schema` and `Crudly` derives.
-struct CrudlyParsed {
+struct SchemaInput {
     ident: syn::Ident,
     generics: syn::Generics,
     table_lit: String,
     /// `None` when no field is marked with `#[crudly(id)]`.
     id_info: Option<IdInfo>,
+    /// Statements that append the non-id columns to `out`.
+    column_fragments: Vec<TokenStream>,
+    /// What the `column_fragments` need of flattened fields.
+    column_preds: Vec<syn::WherePredicate>,
 }
 
 /// Where-clause tokens (possibly empty) of `generics`.
@@ -57,8 +60,8 @@ fn where_tokens(generics: &syn::Generics) -> TokenStream {
         .unwrap_or_default()
 }
 
-impl CrudlyParsed {
-    fn parse(input: &DeriveInput, derive_name: &str) -> syn::Result<Self> {
+impl SchemaInput {
+    fn parse(input: &DeriveInput) -> syn::Result<Self> {
         let attrs = into_row::parse_container_attrs(input)?;
         let ident = input.ident.clone();
 
@@ -67,17 +70,13 @@ impl CrudlyParsed {
             Data::Enum(e) => {
                 return Err(syn::Error::new(
                     e.enum_token.span,
-                    format!(
-                        "`{derive_name}` derive is only supported on structs with named fields (not enums)"
-                    ),
+                    "`Schema` derive is only supported on structs with named fields (not enums)",
                 ));
             }
             Data::Union(u) => {
                 return Err(syn::Error::new(
                     u.union_token.span,
-                    format!(
-                        "`{derive_name}` derive is only supported on structs with named fields (not unions)"
-                    ),
+                    "`Schema` derive is only supported on structs with named fields (not unions)",
                 ));
             }
         };
@@ -87,21 +86,26 @@ impl CrudlyParsed {
             _ => {
                 return Err(syn::Error::new(
                     data_struct.fields.span(),
-                    format!("`{derive_name}` derive requires a struct with named fields"),
+                    "`Schema` derive requires a struct with named fields",
                 ));
             }
         };
 
-        let mut id_marked: Vec<(&syn::Field, into_row::FieldAttrs)> = Vec::new();
+        let mut id_marked: Vec<(&syn::Field, String)> = Vec::new();
+        let mut column_fragments = Vec::new();
+        let mut column_preds = Vec::new();
         for field in &fields_named.named {
             let fa = into_row::parse_field_attrs(field)?;
+            let sql_name = into_row::column_name_for_field(field, &fa, attrs.rename_all)?;
+            column_preds.extend(into_row::has_columns_predicate_for_field(field, &fa));
+            column_fragments.push(into_row::columns_tokens_for_field(field, &fa, &sql_name));
             if fa.crudly_id {
-                id_marked.push((field, fa));
+                id_marked.push((field, sql_name));
             }
         }
 
-        let id_info = match id_marked.len() {
-            0 => {
+        let id_info = match id_marked.as_slice() {
+            [] => {
                 if attrs.db_ids || attrs.external_ids {
                     return Err(syn::Error::new(
                         input.span(),
@@ -110,30 +114,20 @@ impl CrudlyParsed {
                 }
                 None
             }
-            1 => {
-                let (id_field, id_fa) = (&id_marked[0].0, &id_marked[0].1);
-                let id_ident = id_field.ident.as_ref().unwrap().clone();
-                let id_ty = id_field.ty.clone();
-                let id_column_lit =
-                    into_row::column_name_for_field(id_field, id_fa, attrs.rename_all)?;
-                let strategy = if attrs.external_ids {
+            [(field, column)] => Some(IdInfo {
+                id_ident: field.ident.as_ref().unwrap().clone(),
+                id_ty: field.ty.clone(),
+                id_column_lit: column.clone(),
+                strategy: if attrs.external_ids {
                     IdStrategy::External
                 } else {
                     IdStrategy::DbAssigned
-                };
-                Some(IdInfo {
-                    id_ident,
-                    id_ty,
-                    id_column_lit,
-                    strategy,
-                })
-            }
+                },
+            }),
             _ => {
                 return Err(syn::Error::new(
                     input.span(),
-                    format!(
-                        "`#[derive({derive_name})]` may only mark one field with `#[crudly(id)]`"
-                    ),
+                    "`#[derive(Schema)]` may only mark one field with `#[crudly(id)]`",
                 ));
             }
         };
@@ -142,24 +136,24 @@ impl CrudlyParsed {
             .table
             .unwrap_or_else(|| pluralize_ascii_identifier_base(&ident.to_string().to_snake_case()));
 
-        Ok(CrudlyParsed {
+        Ok(SchemaInput {
             ident,
             generics: input.generics.clone(),
             table_lit: table_str,
             id_info,
+            column_fragments,
+            column_preds,
         })
     }
 
-    fn schema_and_marker_tokens(
-        &self,
-        column_fragments: &[TokenStream],
-        column_preds: Vec<syn::WherePredicate>,
-    ) -> TokenStream {
-        let CrudlyParsed {
+    fn expand(&self) -> TokenStream {
+        let SchemaInput {
             ident,
             generics,
             table_lit,
             id_info,
+            column_fragments,
+            column_preds,
         } = self;
 
         let (struct_impl_gen, struct_ty_gen, _) = generics.split_for_impl();
@@ -177,7 +171,7 @@ impl CrudlyParsed {
 
         let schema_generics = into_row::generics_with_predicates(
             generics,
-            column_preds.into_iter().chain(self_send.clone()),
+            column_preds.iter().cloned().chain(self_send.clone()),
         );
         let schema_wc = where_tokens(&schema_generics);
 
@@ -270,32 +264,5 @@ impl CrudlyParsed {
 }
 
 pub fn expand_derive_schema(input: DeriveInput) -> syn::Result<TokenStream> {
-    let container = into_row::parse_container_attrs(&input)?;
-    let rename_all = container.rename_all;
-    let parsed = CrudlyParsed::parse(&input, "Schema")?;
-
-    let data_struct = match &input.data {
-        Data::Struct(ds) => ds,
-        _ => unreachable!("validated in CrudlyParsed::parse"),
-    };
-    let fields_named = match &data_struct.fields {
-        Fields::Named(n) => n,
-        _ => unreachable!("validated in CrudlyParsed::parse"),
-    };
-
-    let mut column_fragments = Vec::new();
-    let mut column_preds = Vec::new();
-    for field in &fields_named.named {
-        let fa = into_row::parse_field_attrs(field)?;
-        if fa.crudly_id {
-            continue;
-        }
-        column_preds.extend(into_row::has_columns_predicate_for_field(field, &fa, false));
-        let sql_name = into_row::column_name_for_field(field, &fa, rename_all)?;
-        column_fragments.push(into_row::schema_columns_tokens_for_field(
-            field, &fa, &sql_name,
-        )?);
-    }
-
-    Ok(parsed.schema_and_marker_tokens(&column_fragments, column_preds))
+    Ok(SchemaInput::parse(&input)?.expand())
 }
