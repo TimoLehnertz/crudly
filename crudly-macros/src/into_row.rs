@@ -54,9 +54,13 @@ enum JsonAttr {
     Nullable,
 }
 
+/// The attributes on the struct, shared by `IntoRow` and `Schema`.
+#[derive(Default)]
 pub(crate) struct ContainerAttrs {
     pub(crate) rename_all: Option<RenameAll>,
-    pub(crate) _container_default: bool,
+    pub(crate) table: Option<String>,
+    pub(crate) db_ids: bool,
+    pub(crate) external_ids: bool,
 }
 
 #[derive(Clone)]
@@ -267,77 +271,50 @@ fn merge_container_key(
 
 pub(crate) fn parse_container_attrs(input: &DeriveInput) -> syn::Result<ContainerAttrs> {
     let mut seen = HashSet::new();
-    let mut rename_all = None;
-    let mut _container_default = false;
+    let mut parsed = ContainerAttrs::default();
 
     for attr in &input.attrs {
-        let mut parse_crudly = |meta: syn::meta::ParseNestedMeta| -> syn::Result<()> {
-            let path = meta.path.clone();
+        let is_crudly = attr.path().is_ident("crudly");
+        if !is_crudly && !attr.path().is_ident("sqlx") {
+            continue;
+        }
+        attr.parse_nested_meta(|meta| {
+            let span = meta.path.span();
             if meta.path.is_ident("rename_all") {
-                merge_container_key(&mut seen, "rename_all", path.span())?;
-                meta.input.parse::<Token![=]>()?;
-                let lit: LitStr = meta.input.parse()?;
-                rename_all = Some(RenameAll::parse(&lit)?);
+                merge_container_key(&mut seen, "rename_all", span)?;
+                parsed.rename_all = Some(RenameAll::parse(&meta.value()?.parse()?)?);
             } else if meta.path.is_ident("default") {
-                merge_container_key(&mut seen, "default", path.span())?;
-                _container_default = true;
-            } else if meta.path.is_ident("table") {
-                meta.input.parse::<Token![=]>()?;
-                let _: LitStr = meta.input.parse()?;
-            } else if meta.path.is_ident("external_ids") || meta.path.is_ident("db_ids") {
-                // Crudly-only flags; ignored by IntoRow so both derives can share `#[crudly(...)]`.
-            } else if meta.path.is_ident("executor") {
-                meta.input.parse::<Token![=]>()?;
-                let _: Type = meta.input.parse()?;
+                // Only affects reading rows.
+                merge_container_key(&mut seen, "default", span)?;
+            } else if is_crudly && meta.path.is_ident("table") {
+                merge_container_key(&mut seen, "table", span)?;
+                parsed.table = Some(meta.value()?.parse::<LitStr>()?.value());
+            } else if is_crudly && meta.path.is_ident("db_ids") {
+                merge_container_key(&mut seen, "db_ids", span)?;
+                parsed.db_ids = true;
+            } else if is_crudly && meta.path.is_ident("external_ids") {
+                merge_container_key(&mut seen, "external_ids", span)?;
+                parsed.external_ids = true;
+            } else if is_crudly && meta.path.is_ident("executor") {
+                meta.value()?.parse::<Type>()?;
             } else {
-                return Err(syn::Error::new_spanned(
-                    &path,
-                    format!(
-                        "unknown or unsupported container attribute for `IntoRow`: {}",
-                        quote!(#path)
-                    ),
+                return Err(meta.error(
+                    "unsupported attribute on the struct (expected rename_all or default, or in \
+                     `#[crudly(...)]` also table, db_ids or external_ids)",
                 ));
             }
             Ok(())
-        };
-
-        if attr.path().is_ident("sqlx") {
-            attr.parse_nested_meta(|m| {
-                let path = m.path.clone();
-                if m.path.is_ident("rename_all") {
-                    merge_container_key(&mut seen, "rename_all", path.span())?;
-                    m.input.parse::<Token![=]>()?;
-                    let lit: LitStr = m.input.parse()?;
-                    rename_all = Some(RenameAll::parse(&lit)?);
-                } else if m.path.is_ident("default") {
-                    merge_container_key(&mut seen, "default", path.span())?;
-                    _container_default = true;
-                } else if m.path.is_ident("transparent")
-                    || m.path.is_ident("type_name")
-                    || m.path.is_ident("repr")
-                    || m.path.is_ident("no_pg_array")
-                {
-                    return Err(syn::Error::new_spanned(
-                        &path,
-                        "this `#[sqlx(...)]` container attribute is not supported on `#[derive(IntoRow)]`",
-                    ));
-                } else {
-                    return Err(syn::Error::new_spanned(
-                        &path,
-                        format!("unknown `#[sqlx({})]` for IntoRow", quote!(#path)),
-                    ));
-                }
-                Ok(())
-            })?;
-        } else if attr.path().is_ident("crudly") {
-            attr.parse_nested_meta(&mut parse_crudly)?;
-        }
+        })?;
     }
 
-    Ok(ContainerAttrs {
-        rename_all,
-        _container_default,
-    })
+    if parsed.db_ids && parsed.external_ids {
+        return Err(syn::Error::new(
+            input.span(),
+            "`#[crudly(db_ids)]` and `#[crudly(external_ids)]` are mutually exclusive",
+        ));
+    }
+
+    Ok(parsed)
 }
 
 pub(crate) fn column_name_for_field(

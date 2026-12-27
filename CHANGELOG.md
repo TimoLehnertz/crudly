@@ -19,3 +19,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Postgres, `insert` and `insert_or_ignore` for database-assigned ids failed for `serial` and
   `smallserial` id columns: the returned id was decoded as `i64` but sent as `int4` / `int2`. It is
   now cast to `int8` in the `RETURNING` clause.
+- `#[derive(Schema)]` accepts `rename_all` and `default` in `#[crudly(...)]` on the struct, as
+  `#[derive(IntoRow)]` does, and can be derived alone on a struct with `#[sqlx(...)]` attributes.

@@ -204,3 +204,19 @@ fn field_default_attribute_allowed() {
     bind_mock(FieldDefaultAttr { flag: "set".into() }, &mut args).unwrap();
     assert_eq!(args.values, vec![Some("set".into())]);
 }
+
+/// `IntoRow` and `Schema` read the same `#[crudly(...)]` on the struct.
+#[test]
+fn crudly_container_attributes_work_for_both_derives() {
+    #[derive(IntoRow, Schema)]
+    #[crudly(default, rename_all = "camelCase", table = "people")]
+    struct Person {
+        #[crudly(id)]
+        person_id: i64,
+        full_name: String,
+    }
+
+    assert_eq!(<Person as HasColumns>::columns(), vec!["fullName"]);
+    assert_eq!(<Person as Schema>::columns(), vec!["personId", "fullName"]);
+    assert_eq!(<Person as Schema>::table_name(), "people");
+}

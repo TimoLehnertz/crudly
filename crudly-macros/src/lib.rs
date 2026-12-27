@@ -41,7 +41,7 @@ pub fn derive_into_row(input: TokenStream) -> TokenStream {
 ///
 /// Container `#[crudly(...)]`: `table`, `db_ids` (default when id field present), `external_ids`.
 /// `db_ids` / `external_ids` require a `#[crudly(id)]` field to be present.
-#[proc_macro_derive(Schema, attributes(crudly))]
+#[proc_macro_derive(Schema, attributes(crudly, sqlx))]
 pub fn derive_schema(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as syn::DeriveInput);
     crudly::expand_derive_schema(input)
