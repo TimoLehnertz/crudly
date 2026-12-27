@@ -38,3 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   name (such as `userId`) could be inserted but not selected, updated or deleted.
 - `#[derive(Schema)]` accepts `rename_all` and `default` in `#[crudly(...)]` on the struct, as
   `#[derive(IntoRow)]` does, and can be derived alone on a struct with `#[sqlx(...)]` attributes.
+- On SQLite, column names are quoted with backticks. In double quotes SQLite reads a name that is no
+  column of the table as a string literal, so with a wrong id column `select_by_id`, `id_exists`,
+  `update_by_id` and `delete_by_id` found nothing in place of an error.
+- Column names may contain quotes.
