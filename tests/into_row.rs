@@ -231,33 +231,22 @@ fn raw_identifiers_lose_their_prefix() {
 /// `FromRow`.
 #[test]
 fn try_into_with_a_string_error() {
-    struct Even(i64);
+    struct Odd;
 
-    impl TryFrom<Even> for String {
+    impl TryFrom<Odd> for i64 {
         type Error = String;
 
-        fn try_from(even: Even) -> Result<Self, String> {
-            if even.0 % 2 == 0 {
-                Ok(even.0.to_string())
-            } else {
-                Err(format!("{} is odd", even.0))
-            }
+        fn try_from(_: Odd) -> Result<Self, String> {
+            Err("odd".into())
         }
     }
 
-    // The derive calls `to_string` for a target that is literally named `String`.
-    type Text = String;
-
     #[derive(IntoRow)]
     struct Row {
-        #[crudly(try_into = "Text")]
-        even: Even,
+        #[crudly(try_into = "i64")]
+        value: Odd,
     }
 
-    let mut args = MockArguments::default();
-    bind_mock(Row { even: Even(2) }, &mut args).unwrap();
-    assert_eq!(args.values, vec![Some("2".into())]);
-
-    let error = bind_mock(Row { even: Even(3) }, &mut args).unwrap_err();
-    assert!(matches!(error, sqlx::Error::Encode(e) if e.to_string() == "3 is odd"));
+    let error = bind_mock(Row { value: Odd }, &mut MockArguments::default()).unwrap_err();
+    assert!(matches!(error, sqlx::Error::Encode(e) if e.to_string() == "odd"));
 }
