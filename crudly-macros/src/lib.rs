@@ -39,7 +39,8 @@ pub fn derive_into_row(input: TokenStream) -> TokenStream {
 /// [`ExternallyAssignedId`](https://docs.rs/crudly/latest/crudly/trait.ExternallyAssignedId.html)).
 /// Without a `#[crudly(id)]` field, `HasId` is **not** derived and neither is any marker trait.
 ///
-/// Container `#[crudly(...)]`: `table`, `db_ids` (default when id field present), `external_ids`.
+/// Container `#[crudly(...)]`: `table`, `db_ids` (default when id field present), `external_ids`, and
+/// like for [`IntoRow`](macro@IntoRow) `rename_all` and `default`, also in `#[sqlx(...)]`.
 /// `db_ids` / `external_ids` require a `#[crudly(id)]` field to be present.
 #[proc_macro_derive(Schema, attributes(crudly, sqlx))]
 pub fn derive_schema(input: TokenStream) -> TokenStream {

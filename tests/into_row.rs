@@ -241,4 +241,16 @@ fn crudly_container_attributes_work_for_both_derives() {
     assert_eq!(<Person as HasColumns>::columns(), vec!["fullName"]);
     assert_eq!(<Person as Schema>::columns(), vec!["personId", "fullName"]);
     assert_eq!(<Person as Schema>::table_name(), "people");
+
+    /// Derived alone, `Schema` reads the `#[sqlx(...)]` attributes too.
+    #[derive(Schema)]
+    #[sqlx(rename_all = "camelCase")]
+    #[allow(dead_code)]
+    struct SchemaOnly {
+        full_name: String,
+        #[sqlx(rename = "born")]
+        birthday: String,
+    }
+
+    assert_eq!(SchemaOnly::columns(), vec!["fullName", "born"]);
 }

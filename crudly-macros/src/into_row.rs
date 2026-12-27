@@ -254,22 +254,6 @@ pub(crate) fn parse_field_attrs(field: &Field) -> syn::Result<FieldAttrs> {
     Ok(merged)
 }
 
-fn merge_container_key(
-    seen: &mut HashSet<&'static str>,
-    key: &'static str,
-    span: Span,
-) -> syn::Result<()> {
-    if !seen.insert(key) {
-        return Err(syn::Error::new(
-            span,
-            format!(
-                "duplicate `{key}` across `#[sqlx(...)]` and `#[crudly(...)]` on the same struct"
-            ),
-        ));
-    }
-    Ok(())
-}
-
 pub(crate) fn parse_container_attrs(input: &DeriveInput) -> syn::Result<ContainerAttrs> {
     let mut seen = HashSet::new();
     let mut parsed = ContainerAttrs::default();
@@ -280,28 +264,31 @@ pub(crate) fn parse_container_attrs(input: &DeriveInput) -> syn::Result<Containe
             continue;
         }
         attr.parse_nested_meta(|meta| {
-            let span = meta.path.span();
-            if meta.path.is_ident("rename_all") {
-                merge_container_key(&mut seen, "rename_all", span)?;
-                parsed.rename_all = Some(RenameAll::parse(&meta.value()?.parse()?)?);
-            } else if meta.path.is_ident("default") {
+            let key = meta.path.require_ident()?.to_string();
+            match key.as_str() {
+                "rename_all" => {
+                    parsed.rename_all = Some(RenameAll::parse(&meta.value()?.parse()?)?);
+                }
                 // Only affects reading rows.
-                merge_container_key(&mut seen, "default", span)?;
-            } else if is_crudly && meta.path.is_ident("table") {
-                merge_container_key(&mut seen, "table", span)?;
-                parsed.table = Some(meta.value()?.parse::<LitStr>()?.value());
-            } else if is_crudly && meta.path.is_ident("db_ids") {
-                merge_container_key(&mut seen, "db_ids", span)?;
-                parsed.db_ids = true;
-            } else if is_crudly && meta.path.is_ident("external_ids") {
-                merge_container_key(&mut seen, "external_ids", span)?;
-                parsed.external_ids = true;
-            } else if is_crudly && meta.path.is_ident("executor") {
-                meta.value()?.parse::<Type>()?;
-            } else {
+                "default" => (),
+                "table" if is_crudly => {
+                    parsed.table = Some(meta.value()?.parse::<LitStr>()?.value());
+                }
+                "db_ids" if is_crudly => parsed.db_ids = true,
+                "external_ids" if is_crudly => parsed.external_ids = true,
+                "executor" if is_crudly => {
+                    meta.value()?.parse::<Type>()?;
+                }
+                _ => {
+                    return Err(meta.error(
+                        "unsupported attribute on the struct (expected rename_all or default, or in \
+                         `#[crudly(...)]` also table, db_ids or external_ids)",
+                    ));
+                }
+            }
+            if !seen.insert(key) {
                 return Err(meta.error(
-                    "unsupported attribute on the struct (expected rename_all or default, or in \
-                     `#[crudly(...)]` also table, db_ids or external_ids)",
+                    "duplicate attribute on the struct, in `#[sqlx(...)]` or `#[crudly(...)]`",
                 ));
             }
             Ok(())
