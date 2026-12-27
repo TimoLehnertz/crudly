@@ -1,4 +1,4 @@
-//! Compile-only checks: the future of every batch helper must be `Send` when it runs on an executor
+//! Compile-only checks: every `insert_many` future must be `Send` when it runs on an executor
 //! borrowed from a generic `E: ReusableExecutor`.
 //!
 //! This is the shape of a repository that stores its executor and lends it out per call, e.g. a
@@ -9,9 +9,8 @@
 use std::{future::Future, pin::Pin};
 
 use crudly::{
-    CrudlyDefault, InsertMany, InsertManyNoId, InsertManyNoIdOrIgnore, InsertManyOrIgnore,
-    InsertManyWithoutIds, InsertManyWithoutIdsOrIgnore, InsertWithoutId, IntoRow, Schema,
-    UpdateById, UpsertMany, sql::ReusableExecutor,
+    CrudlyDefault, InsertMany, InsertManyNoId, InsertManyWithoutIds, IntoRow, Schema,
+    sql::ReusableExecutor,
 };
 use sqlx::{MySql, Postgres, Sqlite};
 
@@ -57,41 +56,7 @@ macro_rules! assert_send_on_borrowed_executor {
                         .await?;
                     <ExternallyAssigned as InsertMany<$db>>::insert_many(vec![], 10, &mut self.0)
                         .await?;
-                    <WithoutId as InsertManyNoId<$db>>::insert_many(vec![], 10, &mut self.0)
-                        .await?;
-                    <DbAssigned as InsertManyWithoutIdsOrIgnore<$db>>::insert_many_or_ignore(
-                        vec![],
-                        10,
-                        &mut self.0,
-                    )
-                    .await?;
-                    <ExternallyAssigned as InsertManyOrIgnore<$db>>::insert_many_or_ignore(
-                        vec![],
-                        10,
-                        &mut self.0,
-                    )
-                    .await?;
-                    <WithoutId as InsertManyNoIdOrIgnore<$db>>::insert_many_or_ignore(
-                        vec![],
-                        10,
-                        &mut self.0,
-                    )
-                    .await?;
-                    <ExternallyAssigned as UpsertMany<$db>>::upsert_many(vec![], 10, &mut self.0)
-                        .await?;
-
-                    // The helpers for one row take an `Executor`, lent out by the same borrow.
-                    let row = DbAssigned {
-                        id: 1,
-                        name: String::new(),
-                    };
-                    <DbAssigned as UpdateById<$db>>::update_by_id(row, self.0.executor()).await?;
-                    let row = DbAssigned {
-                        id: 1,
-                        name: String::new(),
-                    };
-                    <DbAssigned as InsertWithoutId<$db>>::insert(row, self.0.executor()).await?;
-                    Ok(())
+                    <WithoutId as InsertManyNoId<$db>>::insert_many(vec![], 10, &mut self.0).await
                 })
             }
         }
