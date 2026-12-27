@@ -1,4 +1,5 @@
 use crate::sql::ConflictSql;
+use crate::sql::quoted;
 use crate::sql::{
     LastInsertedRowId, RowsAffected, SqlDialect, reusable_executor::ReusableExecutor,
 };
@@ -54,10 +55,13 @@ impl OnConflictSyntax for MySql {
             // Nothing to update: a no-op assignment keeps the existing row and, unlike
             // `INSERT IGNORE`, still fails on errors other than a duplicate key.
             OnConflict::Update { target, columns } if columns.is_empty() => match target.first() {
-                Some(column) => ConflictSql {
-                    insert_into: "INSERT INTO",
-                    suffix: format!(" ON DUPLICATE KEY UPDATE \"{column}\"=\"{column}\""),
-                },
+                Some(column) => {
+                    let column = quoted::<MySql>(column);
+                    ConflictSql {
+                        insert_into: "INSERT INTO",
+                        suffix: format!(" ON DUPLICATE KEY UPDATE {column}={column}"),
+                    }
+                }
                 None => Self::conflict_sql(&OnConflict::DoNothing),
             },
             OnConflict::Update { target: _, columns } => ConflictSql {
@@ -66,7 +70,8 @@ impl OnConflictSyntax for MySql {
                     " ON DUPLICATE KEY UPDATE {}",
                     columns
                         .iter()
-                        .map(|c| format!("\"{c}\"=VALUES(\"{c}\")"))
+                        .map(|c| quoted::<MySql>(c))
+                        .map(|c| format!("{c}=VALUES({c})"))
                         .collect::<Vec<String>>()
                         .join(",")
                 ),

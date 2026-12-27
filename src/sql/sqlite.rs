@@ -34,7 +34,7 @@ impl SqlDialect for Sqlite {
 
 impl OnConflictSyntax for Sqlite {
     fn conflict_sql(on_conflict: &OnConflict) -> ConflictSql {
-        standard_conflict_sql(on_conflict)
+        standard_conflict_sql::<Sqlite>(on_conflict)
     }
 
     /// SQLite does not accept an `ON CONFLICT` clause after `DEFAULT VALUES`, so skipping a
@@ -50,7 +50,7 @@ impl OnConflictSyntax for Sqlite {
                 insert_into: "INSERT OR IGNORE INTO",
                 suffix: String::new(),
             },
-            _ => standard_conflict_sql(on_conflict),
+            _ => standard_conflict_sql::<Sqlite>(on_conflict),
         }
     }
 }
