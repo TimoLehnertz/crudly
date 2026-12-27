@@ -38,6 +38,9 @@ pub trait LastInsertedRowId {
 ///
 /// MySQL reads `"name"` as a string literal unless the connection sets `ANSI_QUOTES`. Backticks
 /// work with and without it.
+///
+/// Not a method of [`SqlDialect`], because public functions such as [`generic_select_all`] would then
+/// need it as a new bound, which breaks their callers.
 pub(super) fn quoted<DB: Database>(column: &str) -> String {
     if DB::NAME == "MySQL" {
         format!("`{column}`")

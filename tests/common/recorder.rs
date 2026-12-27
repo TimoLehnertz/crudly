@@ -3,13 +3,10 @@
 
 use std::fmt::{self, Debug, Formatter};
 use std::marker::PhantomData;
-use std::pin::Pin;
 use std::sync::Mutex;
-use std::task::{Context, Poll};
 
-use futures_core::Stream;
-use futures_core::future::BoxFuture;
-use futures_core::stream::BoxStream;
+use futures_util::future::BoxFuture;
+use futures_util::stream::{self, BoxStream};
 use sqlx::{Database, Either, Error, Execute, Executor, SqlStr};
 use sqlx_core::describe::Describe;
 
@@ -66,7 +63,7 @@ impl<'c, DB: Database> Executor<'c> for &'c Recorder<DB> {
         E: 'q + Execute<'q, DB>,
     {
         self.record(query.sql());
-        Box::pin(NoRows(PhantomData))
+        Box::pin(stream::empty())
     }
 
     fn prepare_with<'e>(
@@ -85,15 +82,5 @@ impl<'c, DB: Database> Executor<'c> for &'c Recorder<DB> {
         'c: 'e,
     {
         unimplemented!()
-    }
-}
-
-struct NoRows<T>(PhantomData<fn() -> T>);
-
-impl<T> Stream for NoRows<T> {
-    type Item = T;
-
-    fn poll_next(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<T>> {
-        Poll::Ready(None)
     }
 }
