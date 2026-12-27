@@ -19,3 +19,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Postgres, `insert` and `insert_or_ignore` for database-assigned ids failed for `serial` and
   `smallserial` id columns: the returned id was decoded as `i64` but sent as `int4` / `int2`. It is
   now cast to `int8` in the `RETURNING` clause.
+- `select_by_ids` failed on SQLite with "Expression tree is too large" when the ids made more than 1000
+  batches. All ids now go into one `IN (...)` list, which is also faster on all three databases;
+  `batch_size` has no effect anymore.

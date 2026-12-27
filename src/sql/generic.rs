@@ -114,10 +114,11 @@ where
         .await
 }
 
+/// `batch_size` has no effect: all ids go into one `IN (...)` list, which is faster than several.
 pub async fn generic_select_by_ids<S, DB>(
     executor: impl Executor<'_, Database = DB>,
     ids: Vec<S::Id>,
-    batch_size: usize,
+    _batch_size: usize,
 ) -> sqlx::Result<Vec<S>>
 where
     DB: Database + SqlDialect,
@@ -132,33 +133,13 @@ where
     let columns = comma_delimited_columns::<S>();
     let table_name = S::table_name();
     let id_column = S::id_column();
-    let ids_len = ids.len();
-    let in_group_size = if batch_size == 0 {
-        ids_len
-    } else {
-        batch_size.min(ids_len)
-    };
-
-    let mut next_placeholder_idx = 0;
-    let mut in_clauses = Vec::new();
-    let mut remaining = ids_len;
-    while remaining > 0 {
-        let current_group = in_group_size.min(remaining);
-        let placeholders = (0..current_group)
-            .map(|_| {
-                let placeholder = DB::format_placeholder(next_placeholder_idx);
-                next_placeholder_idx += 1;
-                placeholder
-            })
-            .collect::<Vec<String>>()
-            .join(",");
-        in_clauses.push(format!("{id_column} IN ({placeholders})"));
-        remaining -= current_group;
-    }
+    let placeholders = (0..ids.len())
+        .map(DB::format_placeholder)
+        .collect::<Vec<String>>()
+        .join(",");
 
     let sql = format!(
-        "SELECT {columns} FROM {table_name} WHERE {} ORDER BY {id_column} ASC;",
-        in_clauses.join(" OR ")
+        "SELECT {columns} FROM {table_name} WHERE {id_column} IN ({placeholders}) ORDER BY {id_column} ASC;"
     );
 
     let mut query = query_as(AssertSqlSafe(sql));

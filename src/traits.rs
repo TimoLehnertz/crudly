@@ -103,7 +103,7 @@ pub trait SelectById<DB: Database>: Sized + HasId {
 }
 
 pub trait SelectByIds<DB: Database>: Sized + HasId {
-    /// `batch_size`: max ids per `IN (...)` group; `0` means one group for all ids.
+    /// `batch_size` has no effect: all ids go into one `IN (...)` list, which is faster than several.
     fn select_by_ids<'c, E>(
         ids: Vec<Self::Id>,
         batch_size: usize,

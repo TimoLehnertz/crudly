@@ -150,3 +150,23 @@ async fn test_select_by_ids() {
 
     assert!(none.is_empty());
 }
+
+/// SQLite limits the depth of an expression to 1000, and every `OR` adds one.
+#[tokio::test]
+async fn select_by_ids_with_more_than_1000_batches() {
+    let pool = sqlite_mem().await;
+    let users: Vec<UserExternalID> = (0..1500)
+        .map(|id| UserExternalID {
+            id,
+            ..Default::default()
+        })
+        .collect();
+    UserExternalID::insert_many(users.clone(), 0, &pool)
+        .await
+        .unwrap();
+
+    let selected = UserExternalID::select_by_ids((0..1500).collect(), 1, &pool)
+        .await
+        .unwrap();
+    assert_eq!(selected, users);
+}
