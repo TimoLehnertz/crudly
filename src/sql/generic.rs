@@ -817,4 +817,16 @@ pub mod tests {
             .await
             .unwrap();
     }
+
+    /// In double quotes, MySQL would read a name as a string literal.
+    #[cfg(all(feature = "postgres", feature = "mysql"))]
+    #[test]
+    fn column_names_are_quoted_as_their_database_reads_them() {
+        let columns = ["userId", "order"];
+        assert_eq!(
+            quoted_columns::<sqlx::Postgres>(&columns),
+            r#""userId","order""#
+        );
+        assert_eq!(quoted_columns::<sqlx::MySql>(&columns), "`userId`,`order`");
+    }
 }
