@@ -443,7 +443,7 @@ fn field_binding_expr(field: &Field, attrs: &FieldAttrs) -> syn::Result<TokenStr
             return Ok(quote! {
                 {
                     let __v: #row_ty = ::std::convert::TryInto::try_into(self.#ident)
-                        .map_err(|e| ::sqlx::Error::Encode(::std::boxed::Box::new(e)))?;
+                        .map_err(|e| ::sqlx::Error::Encode(::std::convert::Into::into(e)))?;
                     <#row_ty as ::crudly::IntoRow<__CrudlyDb>>::bind_arguments(__v, arguments)?;
                 }
             });
@@ -464,7 +464,7 @@ fn field_binding_expr(field: &Field, attrs: &FieldAttrs) -> syn::Result<TokenStr
         return Ok(quote! {
             {
                 let __v: #u_ty = ::std::convert::TryInto::try_into(self.#ident)
-                    .map_err(|e| ::sqlx::Error::Encode(::std::boxed::Box::new(e)))?;
+                    .map_err(|e| ::sqlx::Error::Encode(::std::convert::Into::into(e)))?;
                 arguments.add(__v).map_err(::sqlx::Error::Encode)?;
             }
         });
