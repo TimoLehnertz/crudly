@@ -204,3 +204,37 @@ fn field_default_attribute_allowed() {
     bind_mock(FieldDefaultAttr { flag: "set".into() }, &mut args).unwrap();
     assert_eq!(args.values, vec![Some("set".into())]);
 }
+
+/// The error of a conversion may be anything that turns into a boxed error, like in sqlx's
+/// `FromRow`.
+#[test]
+fn try_into_with_a_string_error() {
+    struct Even(i64);
+
+    impl TryFrom<Even> for String {
+        type Error = String;
+
+        fn try_from(even: Even) -> Result<Self, String> {
+            if even.0 % 2 == 0 {
+                Ok(even.0.to_string())
+            } else {
+                Err(format!("{} is odd", even.0))
+            }
+        }
+    }
+
+    type Text = String;
+
+    #[derive(IntoRow)]
+    struct Row {
+        #[crudly(try_into = "Text")]
+        even: Even,
+    }
+
+    let mut args = MockArguments::default();
+    bind_mock(Row { even: Even(2) }, &mut args).unwrap();
+    assert_eq!(args.values, vec![Some("2".into())]);
+
+    let error = bind_mock(Row { even: Even(3) }, &mut args).unwrap_err();
+    assert!(matches!(error, sqlx::Error::Encode(e) if e.to_string() == "3 is odd"));
+}
