@@ -34,19 +34,21 @@ pub trait LastInsertedRowId {
     fn last_insert_rowid(&self) -> i64;
 }
 
-/// Quotes a column name so that it keeps its case and may be a reserved word.
+/// Quotes a column name so that it keeps its case, may be a reserved word and may hold any character.
 ///
-/// MySQL reads `"name"` as a string literal unless the connection sets `ANSI_QUOTES`. Backticks
-/// work with and without it.
+/// - MySQL reads `"name"` as a string literal unless the connection sets `ANSI_QUOTES`. Backticks
+///   work with and without it.
+/// - SQLite reads `"name"` as a string literal if the table has no such column. In backticks that is
+///   an error.
 ///
 /// Not a method of [`SqlDialect`], because public functions such as [`generic_select_all`] would then
 /// need it as a new bound, which breaks their callers.
 pub(super) fn quoted<DB: Database>(column: &str) -> String {
-    if DB::NAME == "MySQL" {
-        format!("`{column}`")
-    } else {
-        format!("\"{column}\"")
-    }
+    let quote = match DB::NAME {
+        "MySQL" | "SQLite" => "`",
+        _ => "\"",
+    };
+    format!("{quote}{}{quote}", column.replace(quote, &quote.repeat(2)))
 }
 
 /// The columns, [`quoted`] and separated by commas.
@@ -812,15 +814,15 @@ pub mod tests {
             .unwrap();
     }
 
-    /// In double quotes, MySQL would read a name as a string literal.
+    /// In double quotes, MySQL reads a name as a string literal, SQLite one that is no column.
     #[cfg(all(feature = "postgres", feature = "mysql"))]
     #[test]
     fn column_names_are_quoted_as_their_database_reads_them() {
-        let columns = ["userId", "order"];
-        assert_eq!(
-            quoted_columns::<sqlx::Postgres>(&columns),
-            r#""userId","order""#
-        );
-        assert_eq!(quoted_columns::<sqlx::MySql>(&columns), "`userId`,`order`");
+        let columns = ["userId", "in\"", "ft`"];
+        let postgres = quoted_columns::<sqlx::Postgres>(&columns);
+        assert_eq!(postgres, r#""userId","in""","ft`""#);
+        let backticks = "`userId`,`in\"`,`ft```";
+        assert_eq!(quoted_columns::<sqlx::MySql>(&columns), backticks);
+        assert_eq!(quoted_columns::<Sqlite>(&columns), backticks);
     }
 }
