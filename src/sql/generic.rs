@@ -119,8 +119,9 @@ where
 /// When `batch_size` is `0`, runs a single `SELECT` for all ids. Otherwise splits into multiple
 /// statements of at most `batch_size` ids each. The rows are ordered by id only within a batch, and an
 /// id that is given twice returns its row twice if the two are in different batches.
-// Not an `async fn`: callers could then not prove their future `Send` for a borrowed executor like
-// `&mut E` (rust-lang/rust#100013).
+// Callers of an `async fn` could not prove their future `Send` for a borrowed executor like `&mut E`
+// (rust-lang/rust#100013).
+#[allow(clippy::manual_async_fn)]
 pub fn generic_select_by_ids<S, DB, E>(
     mut executor: E,
     ids: Vec<S::Id>,
