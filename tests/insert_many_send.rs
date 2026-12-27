@@ -10,7 +10,11 @@ use std::{future::Future, pin::Pin};
 
 use crudly::{
     CrudlyDefault, InsertMany, InsertManyNoId, InsertManyWithoutIds, IntoRow, Schema,
-    sql::ReusableExecutor,
+    sql::{
+        OnConflict, ReusableExecutor, generic_insert_many_with_id,
+        generic_insert_many_with_id_on_conflict, generic_insert_many_without_id,
+        generic_insert_many_without_id_on_conflict,
+    },
 };
 use sqlx::{MySql, Postgres, Sqlite};
 
@@ -56,7 +60,22 @@ macro_rules! assert_send_on_borrowed_executor {
                         .await?;
                     <ExternallyAssigned as InsertMany<$db>>::insert_many(vec![], 10, &mut self.0)
                         .await?;
-                    <WithoutId as InsertManyNoId<$db>>::insert_many(vec![], 10, &mut self.0).await
+                    <WithoutId as InsertManyNoId<$db>>::insert_many(vec![], 10, &mut self.0)
+                        .await?;
+
+                    let rows = Vec::<DbAssigned>::new;
+                    let ignore = OnConflict::DoNothing;
+                    generic_insert_many_with_id(&mut self.0, rows(), 10).await?;
+                    generic_insert_many_without_id(&mut self.0, rows(), 10).await?;
+                    generic_insert_many_with_id_on_conflict(
+                        &mut self.0,
+                        rows(),
+                        10,
+                        ignore.clone(),
+                    )
+                    .await?;
+                    generic_insert_many_without_id_on_conflict(&mut self.0, rows(), 10, ignore)
+                        .await
                 })
             }
         }
