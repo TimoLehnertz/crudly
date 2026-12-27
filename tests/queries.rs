@@ -138,12 +138,6 @@ async fn test_select_by_ids() {
     assert_eq!(selected[0].id, 1);
     assert_eq!(selected[1].id, 3);
 
-    let selected_batched = UserExternalID::select_by_ids(vec![3, 1], 1, &pool)
-        .await
-        .unwrap();
-
-    assert_eq!(selected, selected_batched);
-
     let none = UserExternalID::select_by_ids(vec![], 2, &pool)
         .await
         .unwrap();
@@ -151,22 +145,43 @@ async fn test_select_by_ids() {
     assert!(none.is_empty());
 }
 
-/// SQLite limits the depth of an expression to 1000, and every `OR` adds one.
+/// More ids than fit into one statement: SQLite allows 32,766 variables.
 #[tokio::test]
-async fn select_by_ids_with_more_than_1000_batches() {
+async fn select_by_ids_in_batches() {
     let pool = sqlite_mem().await;
-    let users: Vec<UserExternalID> = (0..1500)
+    let users: Vec<UserExternalID> = (0..35_000)
         .map(|id| UserExternalID {
             id,
             ..Default::default()
         })
         .collect();
-    UserExternalID::insert_many(users.clone(), 0, &pool)
+    UserExternalID::insert_many(users.clone(), 10_000, &pool)
         .await
         .unwrap();
 
-    let selected = UserExternalID::select_by_ids((0..1500).collect(), 1, &pool)
+    // The last batch has 5,000 ids.
+    let selected = UserExternalID::select_by_ids((0..35_000).collect(), 10_000, &pool)
         .await
         .unwrap();
-    assert_eq!(selected, users);
+    assert!(selected == users);
+}
+
+#[tokio::test]
+async fn select_by_ids_orders_and_deduplicates_within_a_batch() {
+    let pool = sqlite_mem().await;
+    let users: Vec<UserExternalID> = (1..=3)
+        .map(|id| UserExternalID {
+            id,
+            ..Default::default()
+        })
+        .collect();
+    UserExternalID::insert_many(users, 0, &pool).await.unwrap();
+
+    for (batch_size, expected) in [(0, vec![1, 2, 3]), (3, vec![2, 3, 1, 3])] {
+        let selected = UserExternalID::select_by_ids(vec![3, 2, 3, 1, 3], batch_size, &pool)
+            .await
+            .unwrap();
+        let ids: Vec<i64> = selected.iter().map(|user| user.id).collect();
+        assert_eq!(ids, expected, "batch size {batch_size}");
+    }
 }

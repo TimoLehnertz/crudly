@@ -132,13 +132,13 @@ where
     T: CrudlyDefault + Schema + HasId + for<'r> FromRow<'r, MySqlRow> + Unpin + Send,
     for<'q> <T as HasId>::Id: Encode<'q, MySql> + Type<MySql>,
 {
-    fn select_by_ids<'c, E>(
+    fn select_by_ids<E>(
         ids: Vec<Self::Id>,
         batch_size: usize,
         executor: E,
     ) -> impl Future<Output = sqlx::Result<Vec<Self>>> + Send
     where
-        E: Executor<'c, Database = MySql>,
+        E: ReusableExecutor<Database = MySql> + Send,
     {
         async move { generic_select_by_ids(executor, ids, batch_size).await }
     }
