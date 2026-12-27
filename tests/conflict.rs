@@ -229,33 +229,35 @@ fn update_by_id() -> OnConflict {
     }
 }
 
+fn insert_into(suffix: &str) -> ConflictSql {
+    ConflictSql {
+        insert_into: "INSERT INTO",
+        suffix: suffix.to_string(),
+    }
+}
+
 #[test]
 fn conflict_sql_postgres_and_sqlite() {
-    let postgres = (
-        <Postgres as OnConflictSyntax>::conflict_sql as fn(&_) -> _,
-        r#" ON CONFLICT ("id") DO UPDATE SET "name"=excluded."name","email"=excluded."email""#,
-    );
-    let sqlite = (
-        <Sqlite as OnConflictSyntax>::conflict_sql as fn(&_) -> _,
-        " ON CONFLICT (`id`) DO UPDATE SET `name`=excluded.`name`,`email`=excluded.`email`",
-    );
-    for (sql, update) in [postgres, sqlite] {
+    for sql in [
+        <Postgres as OnConflictSyntax>::conflict_sql,
+        <Sqlite as OnConflictSyntax>::conflict_sql,
+    ] {
         assert_eq!(sql(&OnConflict::Fail), ConflictSql::none());
-        assert_eq!(
-            sql(&OnConflict::DoNothing),
-            ConflictSql {
-                insert_into: "INSERT INTO",
-                suffix: " ON CONFLICT DO NOTHING".to_string(),
-            }
-        );
-        assert_eq!(
-            sql(&update_by_id()),
-            ConflictSql {
-                insert_into: "INSERT INTO",
-                suffix: update.to_string(),
-            }
-        );
+        let do_nothing = insert_into(" ON CONFLICT DO NOTHING");
+        assert_eq!(sql(&OnConflict::DoNothing), do_nothing);
     }
+    assert_eq!(
+        Postgres::conflict_sql(&update_by_id()),
+        insert_into(
+            r#" ON CONFLICT ("id") DO UPDATE SET "name"=excluded."name","email"=excluded."email""#
+        )
+    );
+    assert_eq!(
+        Sqlite::conflict_sql(&update_by_id()),
+        insert_into(
+            " ON CONFLICT (`id`) DO UPDATE SET `name`=excluded.`name`,`email`=excluded.`email`"
+        )
+    );
 }
 
 #[test]
@@ -334,17 +336,13 @@ fn conflict_sql_update_without_columns() {
         target: vec!["id"],
         columns: vec![],
     };
-    let standard = |suffix: &str| ConflictSql {
-        insert_into: "INSERT INTO",
-        suffix: suffix.to_string(),
-    };
     assert_eq!(
         Postgres::conflict_sql(&update_nothing),
-        standard(r#" ON CONFLICT ("id") DO NOTHING"#)
+        insert_into(r#" ON CONFLICT ("id") DO NOTHING"#)
     );
     assert_eq!(
         Sqlite::conflict_sql(&update_nothing),
-        standard(" ON CONFLICT (`id`) DO NOTHING")
+        insert_into(" ON CONFLICT (`id`) DO NOTHING")
     );
     assert_eq!(
         MySql::conflict_sql(&update_nothing),
