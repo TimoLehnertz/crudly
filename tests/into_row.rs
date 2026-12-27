@@ -204,3 +204,25 @@ fn field_default_attribute_allowed() {
     bind_mock(FieldDefaultAttr { flag: "set".into() }, &mut args).unwrap();
     assert_eq!(args.values, vec![Some("set".into())]);
 }
+
+/// `r#type` is the column `type`, like in sqlx's `FromRow`.
+#[test]
+fn raw_identifiers_lose_their_prefix() {
+    #[derive(IntoRow, Schema)]
+    struct Raw {
+        #[crudly(id)]
+        r#final: i64,
+        r#type: String,
+    }
+
+    assert_eq!(<Raw as HasColumns>::columns(), vec!["type"]);
+    assert_eq!(<Raw as Schema>::columns(), vec!["final", "type"]);
+
+    #[derive(IntoRow)]
+    #[sqlx(rename_all = "UPPERCASE")]
+    struct RawRenamed {
+        r#type: String,
+    }
+
+    assert_eq!(RawRenamed::columns(), vec!["TYPE"]);
+}

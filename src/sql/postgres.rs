@@ -126,15 +126,15 @@ where
     T: CrudlyDefault + Schema + HasId + for<'r> FromRow<'r, PgRow> + Unpin + Send,
     for<'q> <T as HasId>::Id: Encode<'q, Postgres> + Type<Postgres>,
 {
-    fn select_by_ids<'c, E>(
+    fn select_by_ids<E>(
         ids: Vec<Self::Id>,
         batch_size: usize,
         executor: E,
     ) -> impl Future<Output = sqlx::Result<Vec<Self>>> + Send
     where
-        E: Executor<'c, Database = Postgres>,
+        E: ReusableExecutor<Database = Postgres> + Send,
     {
-        async move { generic_select_by_ids(executor, ids, batch_size).await }
+        generic_select_by_ids(executor, ids, batch_size)
     }
 }
 

@@ -334,19 +334,17 @@ fn conflict_sql_update_without_columns() {
         target: vec!["id"],
         columns: vec![],
     };
+    let standard = |suffix: &str| ConflictSql {
+        insert_into: "INSERT INTO",
+        suffix: suffix.to_string(),
+    };
     assert_eq!(
         Postgres::conflict_sql(&update_nothing),
-        ConflictSql {
-            insert_into: "INSERT INTO",
-            suffix: r#" ON CONFLICT ("id") DO NOTHING"#.to_string(),
-        }
+        standard(r#" ON CONFLICT ("id") DO NOTHING"#)
     );
     assert_eq!(
         Sqlite::conflict_sql(&update_nothing),
-        ConflictSql {
-            insert_into: "INSERT INTO",
-            suffix: " ON CONFLICT (`id`) DO NOTHING".to_string(),
-        }
+        standard(" ON CONFLICT (`id`) DO NOTHING")
     );
     assert_eq!(
         MySql::conflict_sql(&update_nothing),
