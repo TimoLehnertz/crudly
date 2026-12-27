@@ -1,4 +1,6 @@
 //! SQL helpers
+#[cfg(any(feature = "mysql", feature = "postgres", feature = "sqlite"))]
+mod crud;
 mod generic;
 pub use generic::*;
 
