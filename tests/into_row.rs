@@ -233,7 +233,7 @@ fn raw_identifiers_lose_their_prefix() {
 fn try_into_with_a_string_error() {
     struct Odd;
 
-    impl TryFrom<Odd> for i64 {
+    impl TryFrom<Odd> for String {
         type Error = String;
 
         fn try_from(_: Odd) -> Result<Self, String> {
@@ -241,9 +241,12 @@ fn try_into_with_a_string_error() {
         }
     }
 
+    // The derive calls `to_string` for a target that is literally named `String`.
+    type Text = String;
+
     #[derive(IntoRow)]
     struct Row {
-        #[crudly(try_into = "i64")]
+        #[crudly(try_into = "Text")]
         value: Odd,
     }
 
