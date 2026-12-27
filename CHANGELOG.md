@@ -19,3 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Postgres, `insert` and `insert_or_ignore` for database-assigned ids failed for `serial` and
   `smallserial` id columns: the returned id was decoded as `i64` but sent as `int4` / `int2`. It is
   now cast to `int8` in the `RETURNING` clause.
+- On MySQL, column names are quoted with backticks. In double quotes MySQL reads them as string
+  literals unless `ANSI_QUOTES` is set, so writes failed and selects returned the column names.
+- The id column is quoted in every statement. On Postgres, ids with upper case letters in their column
+  name (such as `userId`) could be inserted but not selected, updated or deleted.

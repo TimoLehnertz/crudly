@@ -43,3 +43,4 @@ serde_json = "1"
 log = "0.4" # For mocking a DB
 url = "2" # For mocking a DB
 sqlx-core = { version = "0.9", default-features = false }
+futures-core = "0.3" # For mocking an executor

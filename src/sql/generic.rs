@@ -34,16 +34,23 @@ pub trait LastInsertedRowId {
     fn last_insert_rowid(&self) -> i64;
 }
 
-/// # Returns
-/// A comma-delimited, double-quoted string of every column returned by [`Schema::columns`].
-/// For types with an id field this includes the id column (it is listed first by the derive).
-pub(super) fn comma_delimited_columns<S>() -> String
-where
-    S: Schema,
-{
-    <S as Schema>::columns()
-        .into_iter()
-        .map(|c| format!("\"{c}\""))
+/// Quotes a column name so that it keeps its case and may be a reserved word.
+///
+/// MySQL reads `"name"` as a string literal unless the connection sets `ANSI_QUOTES`. Backticks
+/// work with and without it.
+pub(super) fn quoted<DB: Database>(column: &str) -> String {
+    if DB::NAME == "MySQL" {
+        format!("`{column}`")
+    } else {
+        format!("\"{column}\"")
+    }
+}
+
+/// The columns, [`quoted`] and separated by commas.
+pub(super) fn quoted_columns<DB: Database>(columns: &[&str]) -> String {
+    columns
+        .iter()
+        .map(|c| quoted::<DB>(c))
         .collect::<Vec<String>>()
         .join(",")
 }
@@ -55,9 +62,9 @@ where
     S: Schema + HasId + for<'r> FromRow<'r, DB::Row> + Unpin,
     <DB as Database>::Arguments: IntoArguments<DB>,
 {
-    let columns = comma_delimited_columns::<S>();
+    let columns = quoted_columns::<DB>(&<S as Schema>::columns());
     let table_name = S::table_name();
-    let id_column = S::id_column();
+    let id_column = quoted::<DB>(S::id_column());
 
     let sql = format!("SELECT {columns} FROM {table_name} ORDER BY {id_column} ASC;");
     query_as(AssertSqlSafe(sql)).fetch_all(executor).await
@@ -72,7 +79,7 @@ where
     S: Schema + for<'r> FromRow<'r, DB::Row> + Unpin,
     <DB as Database>::Arguments: IntoArguments<DB>,
 {
-    let columns = comma_delimited_columns::<S>();
+    let columns = quoted_columns::<DB>(&<S as Schema>::columns());
     let table_name = S::table_name();
     let sql = format!("SELECT {columns} FROM {table_name};");
     query_as(AssertSqlSafe(sql)).fetch_all(executor).await
@@ -101,9 +108,9 @@ where
     S: Schema + HasId + for<'r> FromRow<'r, DB::Row> + Unpin,
     <DB as Database>::Arguments: IntoArguments<DB>,
 {
-    let columns = comma_delimited_columns::<S>();
+    let columns = quoted_columns::<DB>(&<S as Schema>::columns());
     let table_name = S::table_name();
-    let id_column = S::id_column();
+    let id_column = quoted::<DB>(S::id_column());
 
     let placeholder = DB::format_placeholder(0);
 
@@ -129,9 +136,9 @@ where
         return Ok(Vec::new());
     }
 
-    let columns = comma_delimited_columns::<S>();
+    let columns = quoted_columns::<DB>(&<S as Schema>::columns());
     let table_name = S::table_name();
-    let id_column = S::id_column();
+    let id_column = quoted::<DB>(S::id_column());
     let ids_len = ids.len();
     let in_group_size = if batch_size == 0 {
         ids_len
@@ -180,11 +187,11 @@ where
     <DB as Database>::Arguments: IntoArguments<DB>,
 {
     let table_name = S::table_name();
-    let id_column = S::id_column();
+    let id_column = quoted::<DB>(S::id_column());
 
     let placeholder = DB::format_placeholder(0);
 
-    let sql = format!("SELECT 1 FROM {table_name} WHERE \"{id_column}\" = {placeholder};");
+    let sql = format!("SELECT 1 FROM {table_name} WHERE {id_column} = {placeholder};");
 
     query(AssertSqlSafe(sql))
         .bind(id)
@@ -265,7 +272,7 @@ impl InsertConflict {
 
 /// `ON CONFLICT` as spelled by Postgres and SQLite.
 #[cfg(any(feature = "postgres", feature = "sqlite"))]
-pub(super) fn standard_conflict_sql(on_conflict: &OnConflict) -> ConflictSql {
+pub(super) fn standard_conflict_sql<DB: Database>(on_conflict: &OnConflict) -> ConflictSql {
     let suffix = match on_conflict {
         OnConflict::Fail => String::new(),
 
@@ -273,16 +280,17 @@ pub(super) fn standard_conflict_sql(on_conflict: &OnConflict) -> ConflictSql {
 
         // Nothing to update: keep the existing row.
         OnConflict::Update { target, columns } if columns.is_empty() => {
-            format!(" ON CONFLICT ({}) DO NOTHING", quoted_columns(target))
+            format!(" ON CONFLICT ({}) DO NOTHING", quoted_columns::<DB>(target))
         }
         OnConflict::Update { target, columns } => {
             let set = columns
                 .iter()
-                .map(|c| format!("\"{c}\"=excluded.\"{c}\"")) // "excluded" is the row we tried to insert.
+                .map(|c| quoted::<DB>(c))
+                .map(|c| format!("{c}=excluded.{c}")) // "excluded" is the row we tried to insert.
                 .collect::<Vec<String>>()
                 .join(",");
 
-            let target = quoted_columns(target);
+            let target = quoted_columns::<DB>(target);
             format!(" ON CONFLICT ({target}) DO UPDATE SET {set}",)
         }
     };
@@ -293,20 +301,11 @@ pub(super) fn standard_conflict_sql(on_conflict: &OnConflict) -> ConflictSql {
     }
 }
 
-/// `"a","b","c"`
-pub(super) fn quoted_columns(columns: &[&str]) -> String {
-    columns
-        .iter()
-        .map(|c| format!("\"{c}\""))
-        .collect::<Vec<String>>()
-        .join(",")
-}
-
 /// Builds `INSERT INTO table (cols) VALUES (..),(..) <suffix>` for `rows` rows.
 ///
 /// Without columns it builds `INSERT INTO table <`[`SqlDialect::insert_defaults`]`> <suffix>`,
 /// which inserts exactly one row, so `rows` must then be 1.
-pub(super) fn insert_sql<DB: SqlDialect>(
+pub(super) fn insert_sql<DB: Database + SqlDialect>(
     table_name: &str,
     columns: &[&str],
     rows: usize,
@@ -346,7 +345,7 @@ pub(super) fn insert_sql<DB: SqlDialect>(
     format!(
         "{} {table_name} ({}) VALUES {value_tuples}{}",
         conflict.insert_into,
-        quoted_columns(columns),
+        quoted_columns::<DB>(columns),
         conflict.suffix
     )
 }
@@ -671,7 +670,7 @@ where
     <DB as Database>::Arguments: IntoArguments<DB>,
 {
     let table_name = S::table_name();
-    let id_column = S::id_column();
+    let id_column = quoted::<DB>(S::id_column());
 
     let mut set_sql = String::new();
 
@@ -680,7 +679,8 @@ where
             set_sql.push(',');
         }
         set_sql.push_str(&format!(
-            "\"{column}\"={placeholder}",
+            "{column}={placeholder}",
+            column = quoted::<DB>(column),
             placeholder = DB::format_placeholder(idx)
         ));
     }
@@ -720,7 +720,7 @@ where
     <DB as Database>::Arguments: IntoArguments<DB>,
 {
     let table_name = S::table_name();
-    let id_column = S::id_column();
+    let id_column = quoted::<DB>(S::id_column());
     let id_placeholder = DB::format_placeholder(0);
 
     let sql = format!("DELETE FROM {table_name} WHERE {id_column} = {id_placeholder}");

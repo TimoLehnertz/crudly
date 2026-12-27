@@ -249,7 +249,7 @@
 //! | | Postgres / SQLite | MySQL |
 //! |---|---|---|
 //! | `*_or_ignore` | `INSERT ... ON CONFLICT DO NOTHING` | `INSERT IGNORE ...` |
-//! | `upsert` | `ON CONFLICT ("id") DO UPDATE SET "col" = excluded."col"` | `ON DUPLICATE KEY UPDATE "col" = VALUES("col")` |
+//! | `upsert` | `ON CONFLICT ("id") DO UPDATE SET "col" = excluded."col"` | ``ON DUPLICATE KEY UPDATE `col` = VALUES(`col`)`` |
 //!
 //! - MySQL's `INSERT IGNORE` also turns other errors into warnings, such as truncated values and
 //!   foreign key violations.
