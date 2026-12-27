@@ -34,19 +34,21 @@ pub trait LastInsertedRowId {
     fn last_insert_rowid(&self) -> i64;
 }
 
-/// Quotes a column name so that it keeps its case and may be a reserved word.
+/// Quotes a column name so that it keeps its case, may be a reserved word and may hold any character.
 ///
-/// MySQL reads `"name"` as a string literal unless the connection sets `ANSI_QUOTES`. Backticks
-/// work with and without it.
+/// - MySQL reads `"name"` as a string literal unless the connection sets `ANSI_QUOTES`. Backticks
+///   work with and without it.
+/// - SQLite reads `"name"` as a string literal if the table has no such column. In backticks that is
+///   an error.
 ///
 /// Not a method of [`SqlDialect`], because public functions such as [`generic_select_all`] would then
 /// need it as a new bound, which breaks their callers.
 pub(super) fn quoted<DB: Database>(column: &str) -> String {
-    if DB::NAME == "MySQL" {
-        format!("`{column}`")
-    } else {
-        format!("\"{column}\"")
-    }
+    let quote = match DB::NAME {
+        "MySQL" | "SQLite" => "`",
+        _ => "\"",
+    };
+    format!("{quote}{}{quote}", column.replace(quote, &quote.repeat(2)))
 }
 
 /// The columns, [`quoted`] and separated by commas.

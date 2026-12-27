@@ -2,12 +2,15 @@
 
 #[path = "common/recorder.rs"]
 mod recorder;
+#[path = "common/sqlite.rs"]
+mod sqlite;
 
 use crudly::{
     CrudlyDefault, DeleteById, IdExists, Insert, IntoRow, Schema, SelectAll, SelectById,
     SelectByIds, UpdateById, Upsert,
 };
 use recorder::Recorder;
+use sqlite::memory_with_schema;
 use sqlx::{FromRow, MySql, Postgres};
 
 #[derive(FromRow, IntoRow, Schema)]
@@ -86,4 +89,48 @@ async fn mysql() {
             "DELETE FROM users WHERE `userId` = ?",
         ]
     );
+}
+
+/// In double quotes, SQLite would read a name that is no column as a string literal and find nothing.
+#[tokio::test]
+async fn sqlite_reports_a_missing_id_column() {
+    let db = memory_with_schema("CREATE TABLE users (id INTEGER PRIMARY KEY, fullName TEXT)").await;
+    let errors = [
+        User::select_by_id(&1, &db).await.map(|_| ()),
+        User::select_by_ids(vec![1], 0, &db).await.map(|_| ()),
+        User::id_exists(&1, &db).await.map(|_| ()),
+        user().update_by_id(&db).await.map(|_| ()),
+        User::delete_by_id(&1, &db).await.map(|_| ()),
+    ]
+    .map(|result| result.unwrap_err().to_string());
+    for error in errors {
+        assert!(error.contains("no such column: userId"), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn sqlite_columns_may_contain_quotes() {
+    #[derive(Debug, PartialEq, Clone, FromRow, IntoRow, Schema)]
+    #[crudly(external_ids, table = "lengths")]
+    struct Length {
+        #[crudly(id)]
+        id: i64,
+        #[sqlx(rename = "in\"")]
+        inches: i64,
+        #[sqlx(rename = "ft`")]
+        feet: i64,
+    }
+    impl CrudlyDefault for Length {}
+
+    let db = memory_with_schema(
+        "CREATE TABLE lengths (id INTEGER PRIMARY KEY, [in\"] INTEGER, [ft`] INTEGER)",
+    )
+    .await;
+    let length = Length {
+        id: 1,
+        inches: 24,
+        feet: 2,
+    };
+    length.clone().insert(&db).await.unwrap();
+    assert_eq!(Length::select_all(&db).await.unwrap(), [length]);
 }

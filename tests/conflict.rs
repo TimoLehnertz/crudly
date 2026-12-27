@@ -231,10 +231,15 @@ fn update_by_id() -> OnConflict {
 
 #[test]
 fn conflict_sql_postgres_and_sqlite() {
-    for sql in [
-        <Postgres as OnConflictSyntax>::conflict_sql,
-        <Sqlite as OnConflictSyntax>::conflict_sql,
-    ] {
+    let postgres = (
+        <Postgres as OnConflictSyntax>::conflict_sql as fn(&_) -> _,
+        r#" ON CONFLICT ("id") DO UPDATE SET "name"=excluded."name","email"=excluded."email""#,
+    );
+    let sqlite = (
+        <Sqlite as OnConflictSyntax>::conflict_sql as fn(&_) -> _,
+        " ON CONFLICT (`id`) DO UPDATE SET `name`=excluded.`name`,`email`=excluded.`email`",
+    );
+    for (sql, update) in [postgres, sqlite] {
         assert_eq!(sql(&OnConflict::Fail), ConflictSql::none());
         assert_eq!(
             sql(&OnConflict::DoNothing),
@@ -247,8 +252,7 @@ fn conflict_sql_postgres_and_sqlite() {
             sql(&update_by_id()),
             ConflictSql {
                 insert_into: "INSERT INTO",
-                suffix: r#" ON CONFLICT ("id") DO UPDATE SET "name"=excluded."name","email"=excluded."email""#
-                    .to_string(),
+                suffix: update.to_string(),
             }
         );
     }
@@ -330,12 +334,20 @@ fn conflict_sql_update_without_columns() {
         target: vec!["id"],
         columns: vec![],
     };
-    let expected_standard = ConflictSql {
-        insert_into: "INSERT INTO",
-        suffix: r#" ON CONFLICT ("id") DO NOTHING"#.to_string(),
-    };
-    assert_eq!(Postgres::conflict_sql(&update_nothing), expected_standard);
-    assert_eq!(Sqlite::conflict_sql(&update_nothing), expected_standard);
+    assert_eq!(
+        Postgres::conflict_sql(&update_nothing),
+        ConflictSql {
+            insert_into: "INSERT INTO",
+            suffix: r#" ON CONFLICT ("id") DO NOTHING"#.to_string(),
+        }
+    );
+    assert_eq!(
+        Sqlite::conflict_sql(&update_nothing),
+        ConflictSql {
+            insert_into: "INSERT INTO",
+            suffix: " ON CONFLICT (`id`) DO NOTHING".to_string(),
+        }
+    );
     assert_eq!(
         MySql::conflict_sql(&update_nothing),
         ConflictSql {

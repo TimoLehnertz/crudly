@@ -23,3 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   literals unless `ANSI_QUOTES` is set, so writes failed and selects returned the column names.
 - The id column is quoted in every statement. On Postgres, ids with upper case letters in their column
   name (such as `userId`) could be inserted but not selected, updated or deleted.
+- On SQLite, column names are quoted with backticks. In double quotes SQLite reads a name that is no
+  column of the table as a string literal, so with a wrong id column `select_by_id`, `id_exists`,
+  `update_by_id` and `delete_by_id` found nothing in place of an error.
+- Column names may contain quotes.
