@@ -223,6 +223,7 @@ fn try_into_with_a_string_error() {
         }
     }
 
+    // The derive calls `to_string` for a target that is literally named `String`.
     type Text = String;
 
     #[derive(IntoRow)]
